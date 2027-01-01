@@ -10,8 +10,14 @@ git diff --cached --raw -z --no-renames --no-abbrev --diff-filter=AMT -- '*.go' 
 	while IFS=' ' read -r -d '' _ mode _ blob _ && IFS= read -r -d '' file; do
 		# Only regular files: the blob of a symbolic link is its target path.
 		[[ $mode == 100* ]] || continue
-		if ! out=$(git cat-file blob "$blob" | gofmt -l 2>&1); then
-			printf 'pre-commit: gofmt failed on %s\n%s\n' "$file" "$out" >&2
+		# As standard input gofmt would also accept a file without a package clause.
+		if ! out=$(git cat-file blob "$blob" | gofmt -l /dev/stdin 2>&1); then
+			printf 'pre-commit: gofmt failed on %s\n' "$file" >&2
+			# gofmt names its errors after /dev/stdin.
+			while IFS= read -r line; do
+				[[ $line != /dev/stdin:* ]] || line=$file${line#/dev/stdin}
+				printf '%s\n' "$line" >&2
+			done <<<"$out"
 			status=1
 		elif [[ -n $out ]]; then
 			printf 'pre-commit: not gofmt formatted: %s\n' "$file" >&2

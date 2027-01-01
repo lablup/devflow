@@ -56,4 +56,4 @@ go test ./...
 ```
 
 - `.githooks/pre-commit` checks the format of staged Go files only.
-- The default checks of `.devflow.yaml` are `vet` (`go vet` on the packages of the Go files) and `test` (`go test`, `scope: tests`). `example` and `example-react` are not default checks.
+- The default checks of `.devflow.yaml` are `vet` (`go vet` on the packages of the Go files) and `test` (`go test`, `scope: tests`); `go run ./cmd/devflow verify` runs them on the committed changes. `example` and `example-react` are not default checks.
