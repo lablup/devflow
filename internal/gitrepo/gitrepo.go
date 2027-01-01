@@ -44,6 +44,13 @@ func Head(dir string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
+// Uncommitted reports whether the working tree or the index differs from HEAD,
+// untracked files included.
+func Uncommitted(root string) (bool, error) {
+	out, err := git(root, "status", "--porcelain", "--untracked-files=normal")
+	return len(out) > 0, err
+}
+
 func resolveCommit(root, ref string) (string, error) {
 	out, err := git(root, "rev-parse", "--verify", "--quiet", "--end-of-options", ref+"^{commit}")
 	if err != nil {

@@ -24,6 +24,16 @@ To check the format of staged Go files before each commit in a clone of this rep
 git config core.hooksPath .githooks
 ```
 
+## Before a pull request
+
+In a repository with a `.devflow.yaml`, commit your changes and run the default checks:
+
+```sh
+devflow verify
+```
+
+The tools that the checks run, such as the Node dependencies, have to be installed.
+
 ## Configuration
 
 `.devflow.yaml` at the repository root.
@@ -153,12 +163,16 @@ devflow run --plan <file> --group <name> --out <file>
 devflow build --plan <file> --out <file>
 devflow gate --plan <file> --results <dir>
 devflow record --plan <file> --results <dir> --records <dir>
+devflow verify [--base <git ref>] [<check>...]
 ```
 
 - `--config-ref`: reads `.devflow.yaml` of that ref. A pull request gives its base commit. A missing ref is an error; only if the ref has no file is the working tree file read, with a notice on stderr.
 - `plan`: puts targets with a record of the same hash that passed less than 7 days ago in `recorded` and splits the rest into groups ("Groups" below). `--all` ignores the pass records (`entries`) but still uses `timings`.
 - `--scope`: the default `all` is every target. `changed` needs `--base` and keeps the targets of "Changed scope". `--base` is for `changed` only.
-- `DefaultChecks` of the `config` package lists the default checks by name; no command uses `default` yet.
+- `verify`: runs the named checks, or without names the default checks (`DefaultChecks` of the `config` package), one after another, with the working tree `.devflow.yaml`. A repeated name runs once; an unknown one is an error before anything runs.
+  For each check it does `plan --scope changed`, `run` of every group, `build` if the plan has something to build and `gate`. It neither reads nor writes pass records. A failure or an error does not stop the other checks.
+  It prints the name and the `reason` of each check, and at the end `passed`, `failed` or `error` for each. It exits 2 if any check has an error, else 1 if any failed.
+  Without `--base` it compares with `origin/<branch>` of `repo.merge_bases`, which must then hold exactly one branch. Uncommitted changes, untracked files included, do not affect what is selected; a notice on stderr says so.
 - `--input`: hashes a value the results depend on, such as a database image. It is written into the plan, so do not give secrets.
 - `run`: runs what the plan says (node: "Node plans and runs", command: "Command checks") without reading `.devflow.yaml`. The commit of the plan must be checked out. The `go test` output goes to stdout, followed by one line per target that is not recorded, with the reason. On failure it writes the result file, then exits 1. It adds `-count=1` and `-exec` to `go test`, and gives the tests a temporary directory of their own, removed afterwards.
 - `build`: builds the `build` patterns of the plan with `go build`, without reading `.devflow.yaml`, and writes a result file. The commit of the plan must be checked out. A plan with an empty `build` is an error. Nothing that is built is kept (`-o` is the null device).
