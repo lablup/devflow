@@ -218,7 +218,9 @@ Vitest:
 
 - Selected are the added and changed files of the package in `dir` itself (not of a nested package) that are named `*.test.*` or `*.spec.*` and are JS or TS sources, not deleted files or symbolic links. They run without shards; without one there is no Vitest target. The commands of the check still run.
 - A file outside the `include` of the Vitest configuration does not run, and a run that finds no test passes.
-- Vitest takes a file argument as a part of a path, so `run` excludes the other tracked files of `dir` whose path contains a selected one (`a.test.tsx` for `a.test.ts`). This does not work if the configuration sets `root` or `dir` to another directory, or for untracked files: these may run too.
+- A test that is compiled only now, by a changed build tag or file name, is not selected if its function is unchanged.
+- A positional argument in `vitest.args` is another file filter, so tests that did not change run too.
+- Vitest takes a file argument as a part of a path, so `run` excludes the other tracked files of `dir` whose path contains a selected one (`a.test.tsx` for `a.test.ts`). A path that a selected file ends with is not excluded. This does not work if the configuration sets `root` or `dir` to another directory, or for untracked files: these may run too.
 
 ## Node plans and runs
 
@@ -231,7 +233,7 @@ Vitest:
 
 ### Changed scope of Node checks
 
-Every command always runs. The Vitest tests depend on the changed files; the first matching item applies to a file.
+Every command always runs. With `scope: packages` the Vitest tests depend on the changed files; the first matching item applies to a file.
 
 1. Every test: lockfiles, `package.json`, `pnpm-workspace.yaml`, `tsconfig*.json`, Vite and Vitest configurations, `*.config.{js,ts,cjs,mjs,cts,mts}`, files whose name starts with `.` and files below a `__mocks__` directory, at any depth.
 2. The first matching rule of `changed.files`: `all` runs every test, `none` ignores the file.
@@ -287,6 +289,7 @@ The sha256, per target, of the following. Modification times and absolute paths 
 A target whose inputs cannot all be known is not recorded.
 
 - targets matching `always`
+- targets of changed tests (`scope: tests`), of which only some tests run
 - targets that cannot be hashed: a package or dependency that does not load, a symbolic link to a directory in `testdata`, `-overlay`, `-modfile`, `-toolexec`, `-pgo=<file>`, a `GOFLAGS` that cannot be split
 - failed targets, and targets whose hash before the run differs from the plan
 - targets with a skipped test that is not in `allow_skips`

@@ -154,10 +154,8 @@ func TestScopeOfCheck(t *testing.T) {
 	if p = c.plan(); len(p.Build) != 0 || strings.Contains(p.Reason, "scope") {
 		t.Fatalf("%q %v", p.Reason, p.Build)
 	}
-	// Tests selects what packages does.
-	expect(t, c.changed(map[string]string{".devflow.yaml": config + "tests\n", "nodoc/extra.go": "package nodoc\n"}), all...)
-	git(t, c.dir, "branch", "-f", "base")
-	expect(t, c.changed(map[string]string{"calc/extra.go": "package calc\n"}), "calc")
+	// Tests selects no package for a change of code.
+	expect(t, c.changed(map[string]string{".devflow.yaml": config + "tests\n", "nodoc/extra.go": "package nodoc\n"}))
 }
 
 func TestScopeOfNodeCheck(t *testing.T) {

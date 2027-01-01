@@ -111,3 +111,21 @@ func TestNodeScopeChangedTests(t *testing.T) {
 	}
 	c.gate(ExitPass)
 }
+
+func TestScopeChangedTestsBelowTheRoot(t *testing.T) {
+	test := func(body string) string {
+		return "package p\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {" + body + "}\n\nfunc TestB(t *testing.T) {}\n"
+	}
+	c := newBranch(t, map[string]string{
+		".devflow.yaml": "version: 1\nchecks:\n  unit:\n    kind: go\n    dir: m\n    scope: tests\n",
+		"m/go.mod":      "module example.com/example/m\n\ngo 1.27.0\n",
+		"m/p/p_test.go": test(""),
+	})
+	p := c.changed(map[string]string{"m/p/p_test.go": test(" t.Log(1) ")})
+	expect(t, p, "m/p")
+	if got := p.Groups[0].Targets[0].Tests; !slices.Equal(got, []string{"TestA"}) {
+		t.Fatal(got)
+	}
+	c.run(ExitPass)
+	c.gate(ExitPass)
+}
