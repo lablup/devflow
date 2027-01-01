@@ -179,7 +179,7 @@ func (p *parser) checks(n *yaml.Node, checks map[string]Check) {
 func (p *parser) check(n *yaml.Node, what string) Check {
 	check := Check{
 		Dir: ".", Packages: []string{"./..."}, Args: []string{}, Always: []string{},
-		Record:  Record{Env: []string{}, Files: []string{}, Tools: map[string][]string{}, AllowSkips: []string{}},
+		Record:  Record{Env: []string{}, Files: []string{}, Tools: map[string][]string{}, AllowSkips: []string{}, Outside: []string{}},
 		Split:   Split{MaxGroups: DefaultMaxGroups, TargetMinutes: DefaultTargetMinutes},
 		Changed: Changed{Files: []FileRule{}},
 	}
@@ -487,6 +487,15 @@ func validGlob(glob string) bool {
 	return true
 }
 
+// validOutside reports whether path is absolute or below "~", the home
+// directory of the current user, without ".." elements.
+func validOutside(path string) bool {
+	if path != "~" && !strings.HasPrefix(path, "~/") && !strings.HasPrefix(path, "/") {
+		return false
+	}
+	return !slices.Contains(strings.Split(path, "/"), "..")
+}
+
 // patterns reads a list of `go list` patterns.
 func (p *parser) patterns(n *yaml.Node, what string) []string {
 	return p.list(n, what, func(c *yaml.Node, v string) {
@@ -523,6 +532,12 @@ func (p *parser) record(n *yaml.Node, what string, record *Record) {
 			})
 		case "allow_skips":
 			record.AllowSkips = p.list(value, field, nil)
+		case "outside":
+			record.Outside = p.list(value, field, func(c *yaml.Node, v string) {
+				if !validOutside(v) {
+					p.fail(c, "%s item must be an absolute path or start with '~/', without '..'", field)
+				}
+			})
 		default:
 			return false
 		}

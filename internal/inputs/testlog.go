@@ -115,6 +115,12 @@ func (s *Set) violation(t *Target, op, path, temp string) string {
 		if below(temp) {
 			return ""
 		}
+		if s.outside[path] {
+			// A directory may be looked at, but not listed.
+			if info, err := os.Stat(path); op == "stat" || err != nil || !info.IsDir() {
+				return ""
+			}
+		}
 		return "reads a path outside the repository"
 	}
 	if below(t.testdata) || (op == "stat" && t.dirs[path]) {

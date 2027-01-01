@@ -17,7 +17,7 @@ func TestParse(t *testing.T) {
 		Repo:    Repo{MergeBases: []string{"main"}},
 		Checks: map[string]Check{"unit": {
 			Kind: KindGo, Dir: ".", Packages: []string{"./..."}, Args: []string{}, Always: []string{},
-			Record:  Record{Env: []string{}, Files: []string{}, Tools: map[string][]string{}, AllowSkips: []string{}},
+			Record:  Record{Env: []string{}, Files: []string{}, Tools: map[string][]string{}, AllowSkips: []string{}, Outside: []string{}},
 			Split:   Split{MaxGroups: 4, TargetMinutes: 7},
 			Changed: Changed{Files: []FileRule{}},
 		}},
@@ -29,13 +29,15 @@ func TestParse(t *testing.T) {
 
 func TestParseRecord(t *testing.T) {
 	got, err := Parse([]byte("version: 1\nchecks:\n  unit:\n    kind: go\n    always: [./e2e/...]\n    record:\n" +
-		"      env: [DB_URL]\n      files: [schema/*.sql]\n      tools: {node: [node, --version]}\n      allow_skips: [example.com/a.TestX]\n"))
+		"      env: [DB_URL]\n      files: [schema/*.sql]\n      tools: {node: [node, --version]}\n      allow_skips: [example.com/a.TestX]\n" +
+		"      outside: [\"~\", \"~/.pgpass\", /tmp, /a/..b, '/a/*']\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := Record{
 		Env: []string{"DB_URL"}, Files: []string{"schema/*.sql"},
 		Tools: map[string][]string{"node": {"node", "--version"}}, AllowSkips: []string{"example.com/a.TestX"},
+		Outside: []string{"~", "~/.pgpass", "/tmp", "/a/..b", "/a/*"},
 	}
 	check := got.Checks["unit"]
 	if !reflect.DeepEqual(check.Record, want) || !reflect.DeepEqual(check.Always, []string{"./e2e/..."}) {
@@ -233,6 +235,21 @@ func TestParseKeysWithoutKind(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), ".devflow.yaml:"+want) {
 				t.Errorf("%q %q: got %v, want %s", kind, key, err, want)
 			}
+		}
+	}
+}
+
+func TestParseOutsideErrors(t *testing.T) {
+	const prefix = "version: 1\nchecks:\n  u:\n    kind: go\n    record:\n      outside:\n        - "
+	const invalid = ".devflow.yaml:7:11: checks.u.record.outside item must be an absolute path or start with '~/', without '..'"
+	const empty = ".devflow.yaml:7:11: checks.u.record.outside item must be a non-empty string"
+	for in, want := range map[string]string{
+		"a/b": invalid, "./a": invalid, "'~user'": invalid, "'~user/a'": invalid,
+		"/a/../b": invalid, "'~/..'": invalid, "..": invalid, "''": empty, "1": empty,
+	} {
+		_, err := Parse([]byte(prefix + in + "\n"))
+		if err == nil || err.Error() != want {
+			t.Errorf("%q: got %v, want %s", in, err, want)
 		}
 	}
 }

@@ -131,6 +131,7 @@ func planCommand(e env, args []string) error {
 		Tools:      repo.check.Record.Tools,
 		AllowSkips: repo.check.Record.AllowSkips,
 		Inputs:     given,
+		Outside:    repo.check.Record.Outside,
 	}
 	targets := make([]plan.Target, len(names))
 	var hashed []string
@@ -190,6 +191,7 @@ func untestedPlan(repo repository, check string, inputs map[string]string) plan.
 		Build:   []string{},
 		Record: plan.Record{
 			Env: []string{}, Files: []string{}, Tools: map[string][]string{}, AllowSkips: []string{}, Inputs: inputs,
+			Outside: []string{},
 		},
 		Groups:   []plan.Group{},
 		Recorded: []string{},

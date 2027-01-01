@@ -154,6 +154,9 @@ type Record struct {
 	// AllowSkips are tests, as <import path>.<test name>, that may be skipped
 	// in a recorded pass.
 	AllowSkips []string
+	// Outside are paths outside the repository that tests may read: absolute,
+	// or starting with "~" for the home directory. They are not globs.
+	Outside []string
 }
 
 // VitestTarget is the target name of the Vitest tests, which no command may have.

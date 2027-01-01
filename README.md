@@ -53,6 +53,7 @@ checks:
     record:
       env: [DATABASE_URL]
       files: [schema/*.sql]
+      outside: [~/.pgpass, /var/run/postgresql, /tmp]
       tools:
         node: [node, --version]
       allow_skips: [example.com/example/calc.TestSkipped]
@@ -83,6 +84,7 @@ checks:
 | `checks.<name>.record.files` | no | globs of files relative to the repository root; `*` stays within one directory. The paths and content are hashed. A glob matching no regular file is an error |
 | `checks.<name>.record.tools` | no | for each tool name, the command (list of strings) that prints its version. It runs at the repository root and its output is hashed. A failing command is an error |
 | `checks.<name>.record.allow_skips` | no | tests that may be skipped in a recorded pass, as `<import path>.<test name>`; a subtest is `TestA/sub` |
+| `checks.<name>.record.outside` | no | 테스트가 읽어도 되는 저장소 밖 경로. 절대 경로이거나 `~`, `~/` 로 시작한다. `..` 는 쓸 수 없고 glob 이 아니라 글자 그대로다("Paths outside the repository") |
 | `checks.<name>.changed.files` | no | rules for changed files that belong to no target. The first rule that matches a file applies |
 | `checks.<name>.changed.files[].match` | yes | globs relative to the repository root, at least one. `**` is a whole path element standing for any number of directories, at the end for everything below. Other elements use the `path.Match` syntax |
 | `checks.<name>.changed.files[].run` | yes | `all` (every target), `none` or a list of `go list` patterns, at least one, without `all` and `none` |
@@ -291,6 +293,7 @@ The sha256, per target, of the following. Modification times and absolute paths 
 - `go.mod`, `go.sum`, `go.work`, `go.work.sum`, `vendor/modules.txt`, `default.pgo`
 - devflow version (the digest of the executable for an unknown or modified build), Go version, the `go env` values that affect a build, `GODEBUG`
 - `args`, the values of the `record` variables, files, tool outputs, `allow_skips` and `--input` values
+- `record.outside` 의 경로마다 적은 그대로의 경로와 상태("Paths outside the repository")
 
 ### Targets not recorded
 
@@ -303,7 +306,34 @@ A target whose inputs cannot all be known is not recorded.
 - targets with a skipped test that is not in `allow_skips`
 - targets without a test log: `-exec` in `args` or `GOFLAGS`, `-c`, another OS or architecture, Windows, a `TestMain` that does not call `m.Run`
 - targets that read an environment variable not in `record.env`, other than `TMPDIR`, `GOTMPDIR`, `PWD` and `GODEBUG`
-- targets that read a path outside the hashed files, their own `testdata`, GOROOT, the module cache and the temporary directory of the run. Listing a directory and looking for a missing file count as reads
+- 해시한 파일, 자신의 `testdata`, GOROOT, 모듈 캐시, 실행의 임시 디렉터리, `record.outside` 의 경로 밖을 읽은 대상. 디렉터리 목록 읽기와 없는 파일 찾기도 읽기다
+- `record.outside` 에 읽을 수 없는 경로나 일반 파일, 디렉터리가 아닌 경로(소켓, 장치)가 있는 검사의 모든 대상
+
+### Paths outside the repository
+
+`record.outside` 는 테스트가 읽어도 통과를 기록하는 저장소 밖 경로의 목록이다. pgx 가 읽는 경로의 예:
+
+```yaml
+record:
+  env: [HOME, PGHOST]
+  outside:
+    - ~/.pgpass
+    - ~/.postgresql/postgresql.crt
+    - ~/.postgresql/postgresql.key
+    - ~/.postgresql/root.crt
+    - /var/run/postgresql
+    - /private/tmp
+    - /tmp
+```
+
+- 해시에는 `~` 를 풀지 않은 경로와 다음 상태를 넣는다. 일반 파일은 내용과 실행 비트, 디렉터리는 디렉터리라는 사실, 없는 경로는 없다는 사실이다. 상태가 바뀌면 다시 실행한다.
+- `~` 는 `plan` 과 `run` 을 실행하는 사용자의 홈 디렉터리(`HOME`)다. 홈 디렉터리를 알 수 없는 경우 `~` 를 적은 검사는 에러다.
+- 적은 경로와 정확히 같은 경로만 허용한다. 적은 이름과 심볼릭 링크를 푼 실제 경로(macOS 의 `/tmp` 는 `/private/tmp`)를 모두 허용한다.
+- 없는 경로는 `stat` 과 `open` 을 허용한다.
+- 디렉터리는 `stat` 만 허용한다. 목록을 읽거나 그 아래의 적지 않은 경로를 읽은 테스트는 기록하지 않는다.
+- 저장소 안을 가리키는 경로는 에러다. `record.files` 를 쓴다.
+- 경로를 적어도 환경 변수는 허용되지 않는다. 테스트가 읽는 `HOME`, `PGHOST` 같은 변수는 `record.env` 에 적는다.
+- `record.env` 의 값은 해시에 들어간다. `HOME` 을 적은 검사는 홈 디렉터리의 경로가 다르면 적은 경로의 상태가 같아도 해시가 다르다.
 
 ### Inputs that are not seen
 
@@ -321,7 +351,7 @@ The test log does not list the following. For a package whose result depends on 
 
 A file with an unknown field is an error.
 
-The plan and result formats are version `4`.
+계획 형식은 version `5`, 결과 형식은 version `4` 다.
 
 `node` is set for `kind: node` only and `command` for `kind: command` only; their `args`, `build` and `record` lists are empty.
 
@@ -346,7 +376,7 @@ A Vitest target of a result has `tests`, the number of tests that ran. Its `fail
 
 ```json
 {
-  "version": 4,
+  "version": 5,
   "check": "unit",
   "commit": "<commit>",
   "reason": "1 targets selected, 1 skipped by pass records; 1 groups (estimated 0.00 min in total, target 7 min per group, at most 4 groups)",
@@ -359,7 +389,8 @@ A Vitest target of a result has `tests`, the number of tests that ran. Its `fail
     "files": [],
     "tools": {"node": ["node", "--version"]},
     "allow_skips": [],
-    "inputs": {"db": "postgres:17"}
+    "inputs": {"db": "postgres:17"},
+    "outside": ["~/.pgpass", "/tmp"]
   },
   "groups": [
     {"name": "1", "targets": [{"name": "example.com/example/calc", "hash": "<sha256>", "estimate_seconds": 0}]}
@@ -370,7 +401,7 @@ A Vitest target of a result has `tests`, the number of tests that ran. Its `fail
 
 A Go target of changed tests also has `tests`, the names of the only tests that run.
 
-`recorded` lists the targets skipped because of a pass record. `record` holds the names of environment variables only. The `hash` of a target that is never recorded is `""`. `estimate_seconds` is the expected run time in seconds.
+`recorded` lists the targets skipped because of a pass record. `record` holds the names of environment variables only, and `outside` as configured, without expanding `~`. The `hash` of a target that is never recorded is `""`. `estimate_seconds` is the expected run time in seconds.
 
 `build` holds the `go list` patterns that `devflow build` builds: the `packages` of the check with `changed`, `[]` with `all` and with `scope: tests`.
 
