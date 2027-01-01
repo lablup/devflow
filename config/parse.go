@@ -1,0 +1,219 @@
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// Parse reads the content of .devflow.yaml. A returned error is of type Errors.
+func Parse(data []byte) (*Config, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	var doc yaml.Node
+	if err := dec.Decode(&doc); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, Errors{{Line: 1, Column: 1, Message: "file is empty"}}
+		}
+		return nil, Errors{syntaxError(err)}
+	}
+	var next yaml.Node
+	switch err := dec.Decode(&next); {
+	case err == nil:
+		return nil, Errors{{Line: next.Line, Column: next.Column, Message: "multiple documents are not supported"}}
+	case !errors.Is(err, io.EOF):
+		return nil, Errors{syntaxError(err)}
+	}
+
+	p := &parser{}
+	cfg := p.config(doc.Content[0])
+	if len(p.errs) > 0 {
+		slices.SortStableFunc(p.errs, func(a, b Error) int {
+			if a.Line != b.Line {
+				return a.Line - b.Line
+			}
+			return a.Column - b.Column
+		})
+		return nil, p.errs
+	}
+	return cfg, nil
+}
+
+var syntaxLine = regexp.MustCompile(`^yaml: line (\d+): (.*)$`)
+
+// syntaxError converts a YAML syntax error, which carries no column.
+func syntaxError(err error) Error {
+	if m := syntaxLine.FindStringSubmatch(err.Error()); m != nil {
+		line, _ := strconv.Atoi(m[1])
+		return Error{Line: line, Column: 1, Message: m[2]}
+	}
+	return Error{Line: 1, Column: 1, Message: strings.TrimPrefix(err.Error(), "yaml: ")}
+}
+
+type parser struct {
+	errs Errors
+}
+
+func (p *parser) fail(n *yaml.Node, format string, args ...any) {
+	p.errs = append(p.errs, Error{Line: n.Line, Column: n.Column, Message: fmt.Sprintf(format, args...)})
+}
+
+// mapping calls field for every key of n, rejecting duplicate keys.
+// field returns false for a key it does not know.
+func (p *parser) mapping(n *yaml.Node, what string, field func(key, value *yaml.Node) bool) bool {
+	if n.Kind != yaml.MappingNode {
+		p.fail(n, "%s must be a mapping", what)
+		return false
+	}
+	seen := map[string]bool{}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		key, value := n.Content[i], n.Content[i+1]
+		switch {
+		case key.Kind != yaml.ScalarNode || (key.ShortTag() != "!!str" && key.ShortTag() != "!!merge"):
+			p.fail(key, "%s: keys must be strings", what)
+		case seen[key.Value]:
+			p.fail(key, "%s: duplicate key %q", what, key.Value)
+		default:
+			seen[key.Value] = true
+			if !field(key, value) {
+				p.fail(key, "%s: unknown key %q", what, key.Value)
+			}
+		}
+	}
+	return true
+}
+
+func (p *parser) str(n *yaml.Node, what string) (string, bool) {
+	if n.Kind != yaml.ScalarNode || n.ShortTag() != "!!str" || n.Value == "" {
+		p.fail(n, "%s must be a non-empty string", what)
+		return "", false
+	}
+	return n.Value, true
+}
+
+func (p *parser) list(n *yaml.Node, what string, item func(n *yaml.Node, value string)) []string {
+	if n.Kind != yaml.SequenceNode {
+		p.fail(n, "%s must be a list of strings", what)
+		return nil
+	}
+	out := []string{}
+	for _, c := range n.Content {
+		if v, ok := p.str(c, what+" item"); ok {
+			if item != nil {
+				item(c, v)
+			}
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func (p *parser) config(n *yaml.Node) *Config {
+	cfg := &Config{Checks: map[string]Check{}}
+	hasVersion := false
+	ok := p.mapping(n, "configuration", func(key, value *yaml.Node) bool {
+		switch key.Value {
+		case "version":
+			hasVersion = true
+			var v int
+			if value.ShortTag() != "!!int" || value.Decode(&v) != nil || v != Version {
+				p.fail(value, "version must be %d", Version)
+			}
+			cfg.Version = v
+		case "repo":
+			cfg.Repo = p.repo(value)
+		case "checks":
+			p.checks(value, cfg.Checks)
+		default:
+			return false
+		}
+		return true
+	})
+	if ok && !hasVersion {
+		p.fail(n, "version is required")
+	}
+	return cfg
+}
+
+func (p *parser) repo(n *yaml.Node) Repo {
+	var repo Repo
+	p.mapping(n, "repo", func(key, value *yaml.Node) bool {
+		switch key.Value {
+		case "merge_bases":
+			repo.MergeBases = p.list(value, "repo.merge_bases", nil)
+		case "required_checks":
+			repo.RequiredChecks = p.list(value, "repo.required_checks", nil)
+		default:
+			return false
+		}
+		return true
+	})
+	return repo
+}
+
+func (p *parser) checks(n *yaml.Node, checks map[string]Check) {
+	// Check names are file names, which may be case-insensitive.
+	folded := map[string]string{}
+	p.mapping(n, "checks", func(key, value *yaml.Node) bool {
+		name := key.Value
+		if !ValidCheckName(name) {
+			p.fail(key, "invalid check name %q: use letters, digits, '.', '_' and '-', starting with a letter or digit", name)
+		} else if other, ok := folded[strings.ToLower(name)]; ok {
+			p.fail(key, "check name %q differs from %q only in case", name, other)
+		}
+		folded[strings.ToLower(name)] = name
+		checks[name] = p.check(value, "checks."+name)
+		return true
+	})
+}
+
+func (p *parser) check(n *yaml.Node, what string) Check {
+	check := Check{Dir: ".", Packages: []string{"./..."}, Args: []string{}}
+	hasKind := false
+	ok := p.mapping(n, what, func(key, value *yaml.Node) bool {
+		field := what + "." + key.Value
+		switch key.Value {
+		case "kind":
+			hasKind = true
+			if v, ok := p.str(value, field); ok {
+				if v != KindGo {
+					p.fail(value, "%s: unsupported kind %q (supported: %s)", field, v, KindGo)
+				}
+				check.Kind = v
+			}
+		case "dir":
+			if v, ok := p.str(value, field); ok {
+				clean := path.Clean(v)
+				if path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") || strings.ContainsAny(v, `\:`) {
+					p.fail(value, "%s must be a relative directory inside the repository", field)
+				}
+				check.Dir = clean
+			}
+		case "packages":
+			check.Packages = p.list(value, field, func(c *yaml.Node, v string) {
+				if strings.HasPrefix(v, "-") {
+					p.fail(c, "%s item must not start with '-'", field)
+				}
+			})
+			if value.Kind == yaml.SequenceNode && len(value.Content) == 0 {
+				p.fail(value, "%s must not be empty", field)
+			}
+		case "args":
+			check.Args = p.list(value, field, nil)
+		default:
+			return false
+		}
+		return true
+	})
+	if ok && !hasKind {
+		p.fail(n, "%s.kind is required", what)
+	}
+	return check
+}

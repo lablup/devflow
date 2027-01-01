@@ -1,0 +1,75 @@
+// Package result defines the outcome of running one group of a plan.
+package result
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+
+	"github.com/lablup/devflow/internal/jsonfile"
+)
+
+// Version is the result format version.
+const Version = 1
+
+// Target results.
+const (
+	Pass = "pass"
+	Fail = "fail"
+)
+
+// File is the output of `devflow run`.
+type File struct {
+	Version int      `json:"version"`
+	Check   string   `json:"check"`
+	Commit  string   `json:"commit"`
+	Group   string   `json:"group"`
+	Targets []Target `json:"targets"`
+	// Error is why the run failed when no target did. It is empty otherwise.
+	Error string `json:"error"`
+}
+
+// Target is the outcome of one target.
+type Target struct {
+	Name         string   `json:"name"`
+	Result       string   `json:"result"`
+	Seconds      float64  `json:"seconds"`
+	FailedTests  []string `json:"failed_tests"`
+	SkippedTests []string `json:"skipped_tests"`
+}
+
+// Named is a result file with the path it was read from.
+type Named struct {
+	Path string
+	File
+}
+
+// ReadDir loads every *.json file below dir. A missing dir has no results.
+func ReadDir(dir string) ([]Named, error) {
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	var files []Named
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || filepath.Ext(path) != ".json" {
+			return err
+		}
+		f := Named{Path: path}
+		if err := jsonfile.Read(path, &f.File); err != nil {
+			return err
+		}
+		if f.Version != Version {
+			return fmt.Errorf("%s: unsupported result version %d", path, f.Version)
+		}
+		for _, t := range f.Targets {
+			if t.Result != Pass && t.Result != Fail {
+				return fmt.Errorf("%s: target %q has unknown result %q", path, t.Name, t.Result)
+			}
+		}
+		files = append(files, f)
+		return nil
+	})
+	return files, err
+}
