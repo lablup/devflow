@@ -22,14 +22,15 @@ type event struct {
 }
 
 // Test runs `go test -json` on the packages, writing its output to stdout.
+// flags are the ones go test knows that devflow adds.
 //
 // It returns the outcome of each package that reported one, in the order of
 // packages. failure describes the failed exit of go test and is empty when it
 // succeeded.
-func Test(dir string, packages, args []string, stdout, stderr io.Writer) (targets []result.Target, failure string, err error) {
-	// Packages come first: after a flag go test does not know, the rest of
-	// the line goes to the test binary.
-	cmd := exec.Command("go", slices.Concat([]string{"test", "-json"}, packages, args)...)
+func Test(dir string, packages, flags, args []string, stdout, stderr io.Writer) (targets []result.Target, failure string, err error) {
+	// Packages come before args: after a flag go test does not know, the rest
+	// of the line goes to the test binary.
+	cmd := exec.Command("go", slices.Concat([]string{"test", "-json"}, flags, packages, args)...)
 	cmd.Dir = dir
 	cmd.Stderr = stderr
 	pipe, err := cmd.StdoutPipe()

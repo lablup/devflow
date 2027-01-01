@@ -12,7 +12,7 @@ import (
 )
 
 // Version is the plan format version.
-const Version = 1
+const Version = 2
 
 // Plan is the output of `devflow plan`.
 type Plan struct {
@@ -21,12 +21,24 @@ type Plan struct {
 	Commit  string `json:"commit"`
 	Reason  string `json:"reason"`
 	// Kind, Dir and Args are how `devflow run` executes the targets.
-	Kind   string   `json:"kind"`
-	Dir    string   `json:"dir"`
-	Args   []string `json:"args"`
-	Groups []Group  `json:"groups"`
+	Kind string   `json:"kind"`
+	Dir  string   `json:"dir"`
+	Args []string `json:"args"`
+	// Record is what the target hashes include besides the sources.
+	Record Record  `json:"record"`
+	Groups []Group `json:"groups"`
 	// Recorded lists the targets skipped because of a pass record.
 	Recorded []string `json:"recorded"`
+}
+
+// Record holds the settings of the hashes and of pass records.
+type Record struct {
+	// Env are names only: the values go into the hashes.
+	Env        []string            `json:"env"`
+	Files      []string            `json:"files"`
+	Tools      map[string][]string `json:"tools"`
+	AllowSkips []string            `json:"allow_skips"`
+	Inputs     map[string]string   `json:"inputs"`
 }
 
 // Group is a set of targets run together.
@@ -37,7 +49,9 @@ type Group struct {
 
 // Target is one unit of a check. For Go it is a package import path.
 type Target struct {
-	Name            string  `json:"name"`
+	Name string `json:"name"`
+	// Hash identifies the inputs. It is empty for a target that is never
+	// recorded.
 	Hash            string  `json:"hash"`
 	EstimateSeconds float64 `json:"estimate_seconds"`
 }

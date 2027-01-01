@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"path"
 	"regexp"
 	"slices"
@@ -175,7 +176,10 @@ func (p *parser) checks(n *yaml.Node, checks map[string]Check) {
 }
 
 func (p *parser) check(n *yaml.Node, what string) Check {
-	check := Check{Dir: ".", Packages: []string{"./..."}, Args: []string{}}
+	check := Check{
+		Dir: ".", Packages: []string{"./..."}, Args: []string{}, Always: []string{},
+		Record: Record{Env: []string{}, Files: []string{}, Tools: map[string][]string{}, AllowSkips: []string{}},
+	}
 	hasKind := false
 	ok := p.mapping(n, what, func(key, value *yaml.Node) bool {
 		field := what + "." + key.Value
@@ -197,16 +201,16 @@ func (p *parser) check(n *yaml.Node, what string) Check {
 				check.Dir = clean
 			}
 		case "packages":
-			check.Packages = p.list(value, field, func(c *yaml.Node, v string) {
-				if strings.HasPrefix(v, "-") {
-					p.fail(c, "%s item must not start with '-'", field)
-				}
-			})
+			check.Packages = p.patterns(value, field)
 			if value.Kind == yaml.SequenceNode && len(value.Content) == 0 {
 				p.fail(value, "%s must not be empty", field)
 			}
 		case "args":
 			check.Args = p.list(value, field, nil)
+		case "always":
+			check.Always = p.patterns(value, field)
+		case "record":
+			p.record(value, field, &check.Record)
 		default:
 			return false
 		}
@@ -216,4 +220,47 @@ func (p *parser) check(n *yaml.Node, what string) Check {
 		p.fail(n, "%s.kind is required", what)
 	}
 	return check
+}
+
+// patterns reads a list of `go list` patterns.
+func (p *parser) patterns(n *yaml.Node, what string) []string {
+	return p.list(n, what, func(c *yaml.Node, v string) {
+		if strings.HasPrefix(v, "-") {
+			p.fail(c, "%s item must not start with '-'", what)
+		}
+	})
+}
+
+func (p *parser) record(n *yaml.Node, what string, record *Record) {
+	p.mapping(n, what, func(key, value *yaml.Node) bool {
+		field := what + "." + key.Value
+		switch key.Value {
+		case "env":
+			record.Env = p.list(value, field, func(c *yaml.Node, v string) {
+				if strings.Contains(v, "=") {
+					p.fail(c, "%s item must be a variable name", field)
+				}
+			})
+		case "files":
+			record.Files = p.list(value, field, func(c *yaml.Node, v string) {
+				if _, err := path.Match(v, ""); err != nil || !fs.ValidPath(v) {
+					p.fail(c, "%s item must be a glob relative to the repository root", field)
+				}
+			})
+		case "tools":
+			p.mapping(value, field, func(name, command *yaml.Node) bool {
+				item := field + "." + name.Value
+				record.Tools[name.Value] = p.list(command, item, nil)
+				if command.Kind == yaml.SequenceNode && len(command.Content) == 0 {
+					p.fail(command, "%s must not be empty", item)
+				}
+				return true
+			})
+		case "allow_skips":
+			record.AllowSkips = p.list(value, field, nil)
+		default:
+			return false
+		}
+		return true
+	})
 }

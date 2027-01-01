@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,15 @@ import (
 )
 
 const module = "example.com/example"
+
+// TestMain lets the test binary stand in for devflow as the `go test -exec`
+// wrapper.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == testExec {
+		os.Exit(Run(".", os.Args[1:], os.Stdout, os.Stderr))
+	}
+	os.Exit(m.Run())
+}
 
 // newRepo copies the example module into a new git repository.
 func newRepo(t *testing.T) string {
@@ -128,13 +138,17 @@ func TestPlanRunGateRecord(t *testing.T) {
 
 	records := filepath.Join(work, "records")
 	devflow(t, dir, ExitPass, "record", "--plan", planPath, "--results", results, "--records", records)
-	r, err := record.Read(records, "unit")
-	if err != nil || len(r.Entries) != 0 {
+	// calc has a skipped test that is not allowed.
+	r, err := record.Read(records, "unit", io.Discard)
+	if err != nil || len(r.Entries) != 2 || len(r.Timings) != 3 {
 		t.Fatalf("record: %+v, %v", r, err)
 	}
 	devflow(t, dir, ExitPass, "plan", "--check", "unit", "--records", records, "--all")
 	write(t, record.Path(records, "unit"), "{}")
-	devflow(t, dir, ExitError, "plan", "--check", "unit", "--records", records)
+	_, errOut := devflow(t, dir, ExitPass, "plan", "--check", "unit", "--records", records)
+	if !strings.Contains(errOut, "ignoring the unit record") {
+		t.Fatal(errOut)
+	}
 
 	// Duplicate, unplanned and foreign results.
 	extra := f

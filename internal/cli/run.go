@@ -3,8 +3,11 @@ package cli
 import (
 	"flag"
 	"fmt"
+	"os"
+	"slices"
 
 	"github.com/lablup/devflow/internal/golang"
+	"github.com/lablup/devflow/internal/inputs"
 	"github.com/lablup/devflow/internal/jsonfile"
 	"github.com/lablup/devflow/internal/plan"
 	"github.com/lablup/devflow/internal/result"
@@ -42,9 +45,56 @@ func runCommand(e env, args []string) error {
 	for i, t := range group.Targets {
 		names[i] = t.Name
 	}
-	targets, failure, err := golang.Test(dir, names, p.Args, e.stdout, e.stderr)
+	started := e.now().UTC()
+	// Hashed before the tests run, which may change files.
+	var hashed []string
+	planned := map[string]string{}
+	for _, t := range group.Targets {
+		planned[t.Name] = t.Hash
+		if t.Hash != "" {
+			hashed = append(hashed, t.Name)
+		}
+	}
+	var set *inputs.Set
+	if len(hashed) > 0 {
+		set, err = inputs.Compute(inputs.Request{
+			Root: repo.root, Dir: dir, Targets: hashed, Args: p.Args, Record: p.Record,
+		}, e.stderr)
+		if err != nil {
+			return err
+		}
+	}
+	logDir, err := os.MkdirTemp("", "devflow-testlog-")
 	if err != nil {
 		return err
+	}
+	defer os.RemoveAll(logDir)
+	// The tests may read their temporary directory only. The name is short
+	// because the paths of unix sockets are limited.
+	tempDir, err := os.MkdirTemp("", "df")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tempDir)
+	// A cached result would report the time of an earlier run.
+	flags := []string{"-count=1"}
+	canLog, err := inputs.CanLog(dir, p.Args)
+	if err != nil {
+		return err
+	}
+	if canLog {
+		wrap, err := execFlag(logDir, tempDir)
+		if err != nil {
+			return err
+		}
+		flags = append(flags, wrap)
+	}
+	targets, failure, err := golang.Test(dir, names, flags, p.Args, e.stdout, e.stderr)
+	if err != nil {
+		return err
+	}
+	for i := range targets {
+		targets[i].NotRecorded = notRecorded(targets[i], planned[targets[i].Name], set, p.Record.AllowSkips, logDir, tempDir)
 	}
 	failed := len(targets) != len(names)
 	for _, t := range targets {
@@ -56,15 +106,21 @@ func runCommand(e env, args []string) error {
 		unexplained = failure
 	}
 	err = jsonfile.Write(e.path(*out), result.File{
-		Version: result.Version,
-		Check:   p.Check,
-		Commit:  repo.commit,
-		Group:   group.Name,
-		Targets: targets,
-		Error:   unexplained,
+		Version:   result.Version,
+		Check:     p.Check,
+		Commit:    repo.commit,
+		Group:     group.Name,
+		StartedAt: started,
+		Targets:   targets,
+		Error:     unexplained,
 	})
 	if err != nil {
 		return err
+	}
+	for _, t := range targets {
+		if t.NotRecorded != "" {
+			fmt.Fprintf(e.stdout, "not recorded: %s: %s\n", t.Name, t.NotRecorded)
+		}
 	}
 	if failed || unexplained != "" {
 		if unexplained != "" {
@@ -73,4 +129,31 @@ func runCommand(e env, args []string) error {
 		return errFailed
 	}
 	return nil
+}
+
+// notRecorded says why the pass of a target cannot be recorded, or returns "".
+func notRecorded(t result.Target, hash string, set *inputs.Set, allowSkips []string, logDir, tempDir string) string {
+	switch {
+	case t.Result != result.Pass:
+		return "the target failed"
+	case hash == "":
+		return "the plan has no hash for it"
+	}
+	now := set.Targets[t.Name]
+	switch {
+	case now.Hash == "":
+		return "its inputs cannot be hashed: " + now.Unknown
+	case now.Hash != hash:
+		return "its inputs differ from the plan"
+	}
+	for _, test := range t.SkippedTests {
+		if !slices.Contains(allowSkips, t.Name+"."+test) {
+			return "skipped test " + test
+		}
+	}
+	// A package without tests runs no test binary.
+	if !now.HasTests {
+		return ""
+	}
+	return set.CheckLog(t.Name, inputs.LogPath(logDir, now.Dir), tempDir)
 }

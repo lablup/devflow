@@ -7,12 +7,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/lablup/devflow/internal/jsonfile"
 )
 
 // Version is the result format version.
-const Version = 1
+const Version = 2
 
 // Target results.
 const (
@@ -22,11 +23,13 @@ const (
 
 // File is the output of `devflow run`.
 type File struct {
-	Version int      `json:"version"`
-	Check   string   `json:"check"`
-	Commit  string   `json:"commit"`
-	Group   string   `json:"group"`
-	Targets []Target `json:"targets"`
+	Version int    `json:"version"`
+	Check   string `json:"check"`
+	Commit  string `json:"commit"`
+	Group   string `json:"group"`
+	// StartedAt is when the run started.
+	StartedAt time.Time `json:"started_at"`
+	Targets   []Target  `json:"targets"`
 	// Error is why the run failed when no target did. It is empty otherwise.
 	Error string `json:"error"`
 }
@@ -38,6 +41,8 @@ type Target struct {
 	Seconds      float64  `json:"seconds"`
 	FailedTests  []string `json:"failed_tests"`
 	SkippedTests []string `json:"skipped_tests"`
+	// NotRecorded is why the pass cannot be recorded, or empty.
+	NotRecorded string `json:"not_recorded"`
 }
 
 // Named is a result file with the path it was read from.

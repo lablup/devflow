@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"time"
 
 	"github.com/lablup/devflow/config"
 	"github.com/lablup/devflow/internal/gitrepo"
@@ -25,6 +26,7 @@ var errFailed = errors.New("check failed")
 type env struct {
 	dir            string
 	stdout, stderr io.Writer
+	now            func() time.Time
 }
 
 // path resolves a path argument against the working directory.
@@ -40,12 +42,19 @@ var commands = map[string]func(env, []string) error{
 	"run":    runCommand,
 	"gate":   gateCommand,
 	"record": recordCommand,
+	// Used by `devflow run` only.
+	testExec: testExecCommand,
 }
 
 const usage = "usage: devflow <plan|run|gate|record> [flags]"
 
 // Run executes a command line in dir and returns the exit code.
 func Run(dir string, args []string, stdout, stderr io.Writer) int {
+	return run(env{dir: dir, stdout: stdout, stderr: stderr, now: time.Now}, args)
+}
+
+func run(e env, args []string) int {
+	stderr := e.stderr
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, usage)
 		return ExitError
@@ -55,7 +64,7 @@ func Run(dir string, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "devflow: unknown command %q\n%s\n", args[0], usage)
 		return ExitError
 	}
-	err := command(env{dir: dir, stdout: stdout, stderr: stderr}, args[1:])
+	err := command(e, args[1:])
 	switch {
 	case err == nil, errors.Is(err, flag.ErrHelp):
 		return ExitPass
