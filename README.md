@@ -4,7 +4,7 @@ Shared checks for Go repositories.
 
 The golangci-lint plugin that finds changes of global state in tests is described in [`lint/README.md`](lint/README.md).
 
-`devflow plan` splits the targets of a check into groups, `devflow run` runs one group, and `devflow gate` compares the results with the plan. Targets with a pass record saved by `devflow record` are left out of the next plan.
+`devflow plan` splits the targets of a check into groups, `devflow run` runs one group, and `devflow gate` compares the results with the plan. Targets with a pass record saved by `devflow record` are left out of the next plan. With the scope of changed files ("Changed scope"), `devflow build` builds every package.
 
 The reusable workflow that Go repositories call is described in [`docs/go-workflow.md`](docs/go-workflow.md).
 
@@ -36,6 +36,11 @@ checks:
       tools:
         node: [node, --version]
       allow_skips: [example.com/example/calc.TestSkipped]
+    changed:
+      files:
+        - {match: [go.mod, go.sum], run: all}
+        - {match: ["**/*.md"], run: none}
+        - {match: ["schema/**"], run: [./db/...]}
     split:
       max_groups: 4
       target_minutes: 7
@@ -56,6 +61,9 @@ checks:
 | `checks.<name>.record.files` | no | globs of files relative to the repository root; `*` stays within one directory. The paths and content are hashed. A glob matching no regular file is an error |
 | `checks.<name>.record.tools` | no | for each tool name, the command (list of strings) that prints its version. It runs at the repository root and its output is hashed. A failing command is an error |
 | `checks.<name>.record.allow_skips` | no | tests that may be skipped in a recorded pass, as `<import path>.<test name>`; a subtest is `TestA/sub` |
+| `checks.<name>.changed.files` | no | rules for changed files that belong to no target. The first rule that matches a file applies |
+| `checks.<name>.changed.files[].match` | yes | globs relative to the repository root, at least one. `**` is a whole path element standing for any number of directories, at the end for everything below. Other elements use the `path.Match` syntax |
+| `checks.<name>.changed.files[].run` | yes | `all` (every target), `none` or a list of `go list` patterns, at least one, without `all` and `none` |
 | `checks.<name>.split.max_groups` | no | largest number of groups, an integer of 1 or more. Default `4` |
 | `checks.<name>.split.target_minutes` | no | run time a group aims at, in minutes, more than 0. Default `7` |
 
@@ -66,17 +74,21 @@ Go code reads the file with the `github.com/lablup/devflow/config` package.
 ## Commands
 
 ```sh
-devflow plan --check <name> [--config-ref <git ref>] [--records <dir>] [--all] [--input <name>=<value>]... [--out <file>]
+devflow plan --check <name> [--scope <all|changed>] [--base <git ref>] [--config-ref <git ref>] [--records <dir>] [--all] [--input <name>=<value>]... [--out <file>]
 devflow run --plan <file> --group <name> --out <file>
+devflow build --plan <file> --out <file>
 devflow gate --plan <file> --results <dir>
 devflow record --plan <file> --results <dir> --records <dir>
 ```
 
-- `--config-ref`: reads `.devflow.yaml` of that ref. A pull request gives its merge base. A missing ref is an error; only if the ref has no file is the working tree file read, with a notice on stderr.
+- `--config-ref`: reads `.devflow.yaml` of that ref. A pull request gives its base commit. A missing ref is an error; only if the ref has no file is the working tree file read, with a notice on stderr.
 - `plan`: puts targets with a record of the same hash that passed less than 7 days ago in `recorded` and splits the rest into groups ("Groups" below). `--all` ignores the pass records (`entries`) but still uses `timings`.
+- `--scope`: the default `all` is every target. `changed` needs `--base` and keeps the targets of "Changed scope". `--base` is for `changed` only.
 - `--input`: hashes a value the results depend on, such as a database image. It is written into the plan, so do not give secrets.
 - `run`: runs what the plan says without reading `.devflow.yaml`. The commit of the plan must be checked out. The `go test` output goes to stdout, followed by one line per target that is not recorded, with the reason. On failure it writes the result file, then exits 1. It adds `-count=1` and `-exec` to `go test`, and gives the tests a temporary directory of their own, removed afterwards.
-- `gate`: passes only if every planned target has exactly one `pass` result and no result has an `error`. It reads every `*.json` below the results directory. A plan without groups passes without results.
+- `build`: builds the `build` patterns of the plan with `go build`, without reading `.devflow.yaml`, and writes a result file. The commit of the plan must be checked out. A plan with an empty `build` is an error. Nothing that is built is kept (`-o` is the null device).
+  Of `args` it uses the build flags before `-args` only (`-race`, `-msan`, `-asan`, `-tags`, `-mod`, `-trimpath`, `-gcflags`, `-ldflags`, `-cover` and so on), not test flags or `-n`. Test files are not compiled, and packages of test files only are skipped.
+- `gate`: passes only if every planned target has exactly one `pass` result and no result has an `error`. A plan with a non-empty `build` also needs exactly one passed build result; with an empty one, a build result fails. It reads every `*.json` below the results directory. A plan without groups and with an empty `build` passes without results.
 - `record`: saves in `<dir>/<check>.json` the hash of each target that passed with an empty `not_recorded`, dated at the start of its run. It removes the hashes of planned targets that failed or have no result, and entries older than 7 days or dated in the future. It updates the `timings` of every passed target. A result with an `error` saves no hash. A result of another check or commit is an error.
 - Run `record` on the default branch only.
 
@@ -85,6 +97,22 @@ devflow record --plan <file> --results <dir> --records <dir>
 | 0 | passed |
 | 1 | check failed |
 | 2 | usage, configuration or input error |
+
+## Changed scope
+
+The changed files of `plan --scope changed --base <ref>` are the commit difference from the merge base of `<ref>` and HEAD to HEAD. A rename is a deletion and an addition. Uncommitted changes are not seen. It is an error if there is no merge base, as in a shallow clone.
+
+Files of a package:
+
+- the `.go` files directly in its directory, the files `go list` reports as its sources, its embedded files and the files below its `testdata`. A file of several packages belongs to all of them.
+- the files that symbolic links among these lead to, inside the repository, with everything below a linked directory. The package with the link is selected wherever the target is.
+- a deleted file also belongs to the packages it belonged to at the merge base. A removed target selects no target, only the build. If the packages of the merge base cannot be listed, every target runs.
+
+`go list` runs with the build flags of `args`.
+
+A file that belongs to no package (`go.mod`, `go.sum`, nested modules, files outside the module and so on), or to a package that is not a target of the check, follows the first matching rule of `changed.files`. If one such file matches no rule, every target runs. It is an error if a `go list` pattern of a matching rule matches no package.
+
+The selected targets are those of the changed packages, those the rules pick and those of `always`. Pass records and grouping then apply. Packages that depend on a changed package are not selected. `reason` gives the scope and the numbers selected, or, when every target runs, the first 3 files that caused it and how many more.
 
 ## Groups
 
@@ -147,17 +175,20 @@ The test log does not list the following. For a package whose result depends on 
 
 A file with an unknown field is an error.
 
+The plan and result formats are version `3`: they have the `build` fields of `devflow build`.
+
 ### Plan
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "check": "unit",
   "commit": "<commit>",
   "reason": "1 targets selected, 1 skipped by pass records; 1 groups (estimated 0.00 min in total, target 7 min per group, at most 4 groups)",
   "kind": "go",
   "dir": ".",
   "args": [],
+  "build": [],
   "record": {
     "env": ["DATABASE_URL"],
     "files": [],
@@ -174,11 +205,13 @@ A file with an unknown field is an error.
 
 `recorded` lists the targets skipped because of a pass record. `record` holds the names of environment variables only. The `hash` of a target that is never recorded is `""`. `estimate_seconds` is the expected run time in seconds.
 
+`build` holds the `go list` patterns that `devflow build` builds: the `packages` of the check with `changed`, `[]` with `all`.
+
 ### Result
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "check": "unit",
   "commit": "<commit>",
   "group": "1",
@@ -186,11 +219,14 @@ A file with an unknown field is an error.
   "targets": [
     {"name": "example.com/example/calc", "result": "pass", "seconds": 0.2, "failed_tests": [], "skipped_tests": [], "not_recorded": ""}
   ],
+  "build": "",
   "error": ""
 }
 ```
 
 `not_recorded` says why the pass is not recorded, or is `""`. It names repository-relative paths and variable names only. `started_at` is when `run` started.
+
+The result of `devflow build` has `group` `""`, `targets` `[]` and `build` `pass` or `fail`. The result of `run` has `build` `""`. `record` does not record build results.
 
 `result` is `pass` or `fail`. A package without test files is `pass`, a build failure is `fail`. A target without a result is left out. `error` says why `go test` failed when no target failed or is missing.
 

@@ -30,4 +30,5 @@ jobs:
     uses: ./.github/workflows/go.yml
     with:
       check: example
+      scope: changed
       timeout-minutes: 10

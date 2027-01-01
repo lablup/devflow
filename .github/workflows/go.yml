@@ -32,6 +32,10 @@ on:
         description: Lines of NAME=value, no secrets
         type: string
         default: ""
+      scope:
+        description: all, or changed to test only what a pull request changes
+        type: string
+        default: all
       all:
         description: Ignore pass records
         type: boolean
@@ -63,6 +67,7 @@ jobs:
     timeout-minutes: ${{ inputs.timeout-minutes }}
     outputs:
       groups: ${{ steps.plan.outputs.groups }}
+      build: ${{ steps.plan.outputs.build }}
       default-branch: ${{ steps.branch.outputs.default }}
       # Names the artifacts. "Re-run failed jobs" keeps this job and its value,
       # "Re-run all jobs" leaves the artifacts of earlier attempts unused.
@@ -161,18 +166,39 @@ jobs:
           TEST_COMMAND: ${{ inputs.test-command }}
           PREPARE: ${{ inputs.prepare }}
           ALL: ${{ inputs.all }}
+          SCOPE: ${{ inputs.scope }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           TOKEN: ${{ github.token }}
         run: |
+          if [ "$SCOPE" != all ] && [ "$SCOPE" != changed ]; then
+            echo "::error::the scope input must be all or changed"
+            exit 1
+          fi
+          fetch_commit() {
+            auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+            git -c "http.$GITHUB_SERVER_URL/.extraheader=AUTHORIZATION: basic $auth" \
+              fetch --no-tags --depth="$1" origin "$2"
+          }
           plan="$RUNNER_TEMP/devflow/plan.json"
           args=(--check "$CHECK" --records "$RUNNER_TEMP/devflow/records" --out "$plan")
           if [ -n "$BASE_SHA" ]; then
             if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
-              auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
-              git -c "http.$GITHUB_SERVER_URL/.extraheader=AUTHORIZATION: basic $auth" \
-                fetch --no-tags --depth=1 origin "$BASE_SHA"
+              fetch_commit 1 "$BASE_SHA"
             fi
             args+=(--config-ref "$BASE_SHA")
+            if [ "$SCOPE" = changed ]; then
+              # The checkout is the merge commit of the pull request: its first
+              # parent is the base. A shallow clone still lists both parents.
+              parents="$(git cat-file commit HEAD | awk '/^$/ { exit } /^parent / { n++ } END { print n + 0 }')"
+              if [ "$parents" != 2 ]; then
+                echo "::error::scope changed needs the merge commit of the pull request, but HEAD is not one"
+                exit 1
+              fi
+              if ! git cat-file -e 'HEAD^1^{commit}' 2>/dev/null; then
+                fetch_commit 2 "$(git rev-parse HEAD)"
+              fi
+              args+=(--scope changed --base 'HEAD^1')
+            fi
           fi
           if [ "$ALL" = true ]; then
             args+=(--all)
@@ -190,6 +216,7 @@ jobs:
           jq -r .reason "$plan"
           groups="$(jq -c '[.groups[].name]' "$plan")"
           echo "groups=$groups" >> "$GITHUB_OUTPUT"
+          echo "build=$(jq '.build | length > 0' "$plan")" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: devflow-plan=${{ inputs.check }}=${{ github.run_attempt }}
@@ -265,9 +292,45 @@ jobs:
           path: ${{ runner.temp }}/devflow/results
           overwrite: true
 
+  build:
+    name: build
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      - *devflow-checkout
+      - *devflow-move
+      - *checkout
+      - *setup-go
+      - *go-dirs
+      - *go-restore
+      - *devflow-build
+      - *set-env
+      - *prepare
+      - *download-plan
+      - name: build the packages
+        run: |
+          devflow build --plan "$RUNNER_TEMP/devflow/plan.json" --out "$RUNNER_TEMP/devflow/results/build.json"
+      - name: mark a missing result
+        if: always()
+        run: |
+          results="$RUNNER_TEMP/devflow/results"
+          mkdir -p "$results"
+          if [ ! -f "$results/build.json" ]; then
+            echo "no result" > "$results/build.missing"
+          fi
+      # Group names are numbers, so "build" is none of them.
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: devflow-result=${{ inputs.check }}=${{ needs.plan.outputs.attempt }}=build
+          path: ${{ runner.temp }}/devflow/results
+          overwrite: true
+
   gate:
     name: gate
-    needs: [plan, run]
+    needs: [plan, run, build]
     if: always()
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
@@ -322,9 +385,10 @@ jobs:
         env:
           PLAN_RESULT: ${{ needs.plan.result }}
           RUN_RESULT: ${{ needs.run.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
         run: |
           failed=0
-          for job in "plan=$PLAN_RESULT" "run=$RUN_RESULT"; do
+          for job in "plan=$PLAN_RESULT" "run=$RUN_RESULT" "build=$BUILD_RESULT"; do
             case "${job#*=}" in
               success | skipped) ;;
               *)

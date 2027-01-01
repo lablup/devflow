@@ -10,7 +10,8 @@ import (
 )
 
 // Check returns every reason the results do not satisfy the plan. It passes
-// only if each planned target has exactly one pass result.
+// only if each planned target has exactly one pass result, and a plan with a
+// build has exactly one pass build result.
 func Check(p *plan.Plan, files []result.Named) []string {
 	var problems []string
 	add := func(format string, args ...any) {
@@ -25,6 +26,7 @@ func Check(p *plan.Plan, files []result.Named) []string {
 	}
 
 	seen := map[string]int{}
+	builds := 0
 	for _, f := range files {
 		if f.Check != p.Check {
 			add("result %s is for check %q, not %q", f.Path, f.Check, p.Check)
@@ -33,6 +35,12 @@ func Check(p *plan.Plan, files []result.Named) []string {
 		if f.Commit != p.Commit {
 			add("result %s is for commit %s, not %s", f.Path, f.Commit, p.Commit)
 			continue
+		}
+		if f.Build != "" {
+			builds++
+			if f.Build != result.Pass {
+				add("build failed")
+			}
 		}
 		if f.Error != "" {
 			add("result %s: group %q failed: %s", f.Path, f.Group, f.Error)
@@ -51,6 +59,17 @@ func Check(p *plan.Plan, files []result.Named) []string {
 				}
 			}
 		}
+	}
+
+	switch {
+	case len(p.Build) == 0:
+		if builds > 0 {
+			add("build result for a plan without a build")
+		}
+	case builds == 0:
+		add("missing build result")
+	case builds > 1:
+		add("duplicate build results (%d)", builds)
 	}
 
 	for _, g := range p.Groups {

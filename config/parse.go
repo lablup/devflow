@@ -179,8 +179,9 @@ func (p *parser) checks(n *yaml.Node, checks map[string]Check) {
 func (p *parser) check(n *yaml.Node, what string) Check {
 	check := Check{
 		Dir: ".", Packages: []string{"./..."}, Args: []string{}, Always: []string{},
-		Record: Record{Env: []string{}, Files: []string{}, Tools: map[string][]string{}, AllowSkips: []string{}},
-		Split:  Split{MaxGroups: DefaultMaxGroups, TargetMinutes: DefaultTargetMinutes},
+		Record:  Record{Env: []string{}, Files: []string{}, Tools: map[string][]string{}, AllowSkips: []string{}},
+		Split:   Split{MaxGroups: DefaultMaxGroups, TargetMinutes: DefaultTargetMinutes},
+		Changed: Changed{Files: []FileRule{}},
 	}
 	hasKind := false
 	ok := p.mapping(n, what, func(key, value *yaml.Node) bool {
@@ -215,6 +216,8 @@ func (p *parser) check(n *yaml.Node, what string) Check {
 			p.record(value, field, &check.Record)
 		case "split":
 			p.split(value, field, &check.Split)
+		case "changed":
+			p.changed(value, field, &check.Changed)
 		default:
 			return false
 		}
@@ -249,6 +252,87 @@ func (p *parser) split(n *yaml.Node, what string, split *Split) {
 		}
 		return true
 	})
+}
+
+func (p *parser) changed(n *yaml.Node, what string, changed *Changed) {
+	p.mapping(n, what, func(key, value *yaml.Node) bool {
+		field := what + "." + key.Value
+		if key.Value != "files" {
+			return false
+		}
+		if value.Kind != yaml.SequenceNode {
+			p.fail(value, "%s must be a list of rules", field)
+			return true
+		}
+		for _, item := range value.Content {
+			changed.Files = append(changed.Files, p.fileRule(item, field+" item"))
+		}
+		return true
+	})
+}
+
+func (p *parser) fileRule(n *yaml.Node, what string) FileRule {
+	rule := FileRule{Match: []string{}, Packages: []string{}}
+	seen := map[string]bool{}
+	ok := p.mapping(n, what, func(key, value *yaml.Node) bool {
+		field := what + "." + key.Value
+		seen[key.Value] = true
+		switch key.Value {
+		case "match":
+			rule.Match = p.list(value, field, func(c *yaml.Node, v string) {
+				if !validGlob(v) {
+					p.fail(c, "%s item must be a glob relative to the repository root, with '**' only as a whole path element", field)
+				}
+			})
+			if value.Kind == yaml.SequenceNode && len(value.Content) == 0 {
+				p.fail(value, "%s must not be empty", field)
+			}
+		case "run":
+			p.run(value, field, &rule)
+		default:
+			return false
+		}
+		return true
+	})
+	for _, key := range []string{"match", "run"} {
+		if ok && !seen[key] {
+			p.fail(n, "%s.%s is required", what, key)
+		}
+	}
+	return rule
+}
+
+// run reads "all", "none" or a list of `go list` patterns.
+func (p *parser) run(n *yaml.Node, what string, rule *FileRule) {
+	switch {
+	case n.Kind == yaml.ScalarNode && n.ShortTag() == "!!str" && (n.Value == "all" || n.Value == "none"):
+		rule.All = n.Value == "all"
+	case n.Kind == yaml.SequenceNode && len(n.Content) > 0:
+		rule.Packages = p.patterns(n, what)
+		// As `go list` patterns these words would mean something else.
+		for _, c := range n.Content {
+			if c.Value == "all" || c.Value == "none" {
+				p.fail(c, "%s item must not be %q: write it without a list", what, c.Value)
+			}
+		}
+	default:
+		p.fail(n, `%s must be "all", "none" or a non-empty list of go list patterns`, what)
+	}
+}
+
+func validGlob(glob string) bool {
+	if !fs.ValidPath(glob) || glob == "." {
+		return false
+	}
+	for element := range strings.SplitSeq(glob, "/") {
+		if element == "**" {
+			continue
+		}
+		if _, err := path.Match(element, ""); err != nil || strings.Contains(element, "**") {
+			return false
+		}
+	}
+	return true
 }
 
 // patterns reads a list of `go list` patterns.

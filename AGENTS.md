@@ -10,11 +10,12 @@ Check tooling shared by repositories. Usage and formats are in `README.md`.
 | `cmd/devflow/` | executable. No logic |
 | `internal/cli/` | commands, one file each, and exit codes |
 | `internal/plan/` | plan format (`plan.go`), target selection (`select.go`), grouping (`group.go`) |
+| `internal/scope/` | targets chosen by changed files and the `changed.files` rules. Reads no files and no git |
 | `internal/result/` | result format |
 | `internal/gate/` | compares the plan with the results |
 | `internal/record/` | pass record format |
 | `internal/inputs/` | target hashes, test log checks |
-| `internal/golang/` | `go list`, `go test -json` |
+| `internal/golang/` | `go list`, `go test -json`, `go build` |
 | `internal/gitrepo/` | git reads |
 | `internal/jsonfile/` | JSON file reads and writes |
 | `lint/` | golangci-lint module plugin `devflow` and its analyzers. Public packages imported by other repositories. Rules and how to add one: `lint/README.md` |
@@ -30,7 +31,8 @@ Check tooling shared by repositories. Usage and formats are in `README.md`.
 - Do not add configuration keys for features that are not implemented.
 - A change to the public API of `config`, a JSON format or an exit code updates `README.md`. An incompatible format change raises `version`.
 - Empty lists in JSON are `[]`, not `null`.
-- `run` takes its settings from the plan only.
+- `run` and `build` take their settings from the plan only.
+- A change whose effect is unknown runs every target.
 - The same input gives the same plan, without empty groups. "Groups" in `README.md` describes the calculation.
 - `gate` does not pass a target it could not verify.
 - A target whose inputs cannot all be known is not recorded. A change to when a target is not recorded updates "Pass records" in `README.md`.

@@ -1,6 +1,6 @@
 # Go workflow
 
-`.github/workflows/go.yml` is a reusable workflow that runs one check of `.devflow.yaml`: plan, one run per group, gate. Checks and plans are described in [`README.md`](../README.md).
+`.github/workflows/go.yml` is a reusable workflow that runs one check of `.devflow.yaml`: plan, one run per group, build, gate. Checks and plans are described in [`README.md`](../README.md).
 
 ## Calling
 
@@ -41,6 +41,7 @@ jobs:
 | `verify-command` | none | command that checks the results after the gate passed. The gate job fails if it does |
 | `db-image` | none | PostgreSQL image of the run jobs. Empty starts no database |
 | `env` | none | lines of `NAME=value`. They appear in logs, so give no secrets |
+| `scope` | `all` | `changed` tests only what a pull request changes (`devflow plan --scope changed`) and builds every package. Runs that are not for a pull request always use `all`. Any other value fails the run |
 | `all` | `false` | ignore pass records |
 | `go-version-file` | `go.mod` | file that names the Go version. Set it if there is no `go.mod` at the root |
 | `runs-on` | `ubuntu-latest` | runner label |
@@ -55,7 +56,7 @@ Commands run at the repository root with `bash -eo pipefail`, with `devflow` on 
 | `test-command` | `DEVFLOW_PLAN` (plan file), `DEVFLOW_GROUP` (group name), `DEVFLOW_RESULT` (result file) |
 | `verify-command` | `DEVFLOW_PLAN`, `DEVFLOW_RESULTS` (directory of the result files) |
 
-`env` applies to preparing, planning, testing, compiling and verifying. The gate job does not run `prepare`.
+`env` applies to preparing, planning, testing, building, compiling and verifying. The gate job does not run `prepare`.
 
 ## Jobs
 
@@ -63,9 +64,14 @@ Commands run at the repository root with `bash -eo pipefail`, with `devflow` on 
 |---|---|---|
 | `plan` | always | restores the pass records and runs `devflow plan`. A pull request reads `.devflow.yaml` of its base commit |
 | `run` | if there are groups | runs `test-command` per group and uploads the results. A failed group does not stop the others |
+| `build` | if the plan has a build | runs `devflow build` and uploads its result |
 | `gate` | always | runs `devflow gate` and writes its output to the job summary. It also fails without a plan, or if an earlier job failed or was cancelled |
 | `record` | default branch, not for pull requests, plan passed | runs `devflow record`, also after failed tests, and saves the pass records |
 | `build cache` | default branch, not for pull requests, plan passed | compiles every package of the check with the `args` of the plan and saves the build cache. No test runs |
+
+With `scope: changed`, the base is the first parent of the merge commit of the pull request, `HEAD^1`. The workflow fetches it when the checkout is too shallow, so the default `fetch-depth` works. It fails if `HEAD` is not a merge commit or the base cannot be fetched.
+
+`verify-command` also finds the build result, `build.json`, below `DEVFLOW_RESULTS`.
 
 A pull request's change to `.devflow.yaml` applies after the merge. If the base has no file, the file of the pull request is read; if the base file lacks the check, planning fails.
 
@@ -91,4 +97,4 @@ The check to require is `<name of the calling job> / gate`.
 
 ## Example
 
-`.github/workflows/example.yml` calls `go.yml` with the check `example` of the root `.devflow.yaml` (`testdata/example`). It runs on pull requests and `main` pushes that change the workflows, the configuration, devflow or the example.
+`.github/workflows/example.yml` calls `go.yml` with `scope: changed` and the check `example` of the root `.devflow.yaml` (`testdata/example`). It runs on pull requests and `main` pushes that change the workflows, the configuration, devflow or the example.

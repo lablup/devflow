@@ -13,7 +13,7 @@ import (
 )
 
 // Version is the result format version.
-const Version = 2
+const Version = 3
 
 // Target results.
 const (
@@ -21,7 +21,7 @@ const (
 	Fail = "fail"
 )
 
-// File is the output of `devflow run`.
+// File is the output of `devflow run` or `devflow build`.
 type File struct {
 	Version int    `json:"version"`
 	Check   string `json:"check"`
@@ -30,6 +30,9 @@ type File struct {
 	// StartedAt is when the run started.
 	StartedAt time.Time `json:"started_at"`
 	Targets   []Target  `json:"targets"`
+	// Build is Pass or Fail in the result of `devflow build`, which has no
+	// group and no targets. It is empty otherwise.
+	Build string `json:"build"`
 	// Error is why the run failed when no target did. It is empty otherwise.
 	Error string `json:"error"`
 }
@@ -67,6 +70,9 @@ func ReadDir(dir string) ([]Named, error) {
 		}
 		if f.Version != Version {
 			return fmt.Errorf("%s: unsupported result version %d", path, f.Version)
+		}
+		if f.Build != "" && (f.Build != Pass && f.Build != Fail || f.Group != "" || len(f.Targets) > 0) {
+			return fmt.Errorf("%s: invalid build result", path)
 		}
 		for _, t := range f.Targets {
 			if t.Result != Pass && t.Result != Fail {

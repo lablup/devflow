@@ -40,6 +40,26 @@ type Check struct {
 	Record Record
 	// Split is how the targets are divided into groups.
 	Split Split
+	// Changed is how the scope of changed files selects targets.
+	Changed Changed
+}
+
+// Changed holds the settings of the `changed` scope.
+type Changed struct {
+	// Files are the rules for changed files that belong to no package. The
+	// first rule that matches a file applies to it.
+	Files []FileRule
+}
+
+// FileRule says what to run for the files it matches.
+type FileRule struct {
+	// Match are globs relative to the repository root. "**" stands for any
+	// number of directories.
+	Match []string
+	// All runs every target. Otherwise the targets matching Packages run.
+	All bool
+	// Packages are `go list` patterns. Without All and Packages nothing runs.
+	Packages []string
 }
 
 // Split limits the number of groups of a check.

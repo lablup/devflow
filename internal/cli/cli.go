@@ -40,13 +40,14 @@ func (e env) path(p string) string {
 var commands = map[string]func(env, []string) error{
 	"plan":   planCommand,
 	"run":    runCommand,
+	"build":  buildCommand,
 	"gate":   gateCommand,
 	"record": recordCommand,
 	// Used by `devflow run` only.
 	testExec: testExecCommand,
 }
 
-const usage = "usage: devflow <plan|run|gate|record> [flags]"
+const usage = "usage: devflow <plan|run|build|gate|record> [flags]"
 
 // Run executes a command line in dir and returns the exit code.
 func Run(dir string, args []string, stdout, stderr io.Writer) int {

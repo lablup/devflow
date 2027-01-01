@@ -17,8 +17,9 @@ func TestParse(t *testing.T) {
 		Repo:    Repo{MergeBases: []string{"main"}},
 		Checks: map[string]Check{"unit": {
 			Kind: KindGo, Dir: ".", Packages: []string{"./..."}, Args: []string{}, Always: []string{},
-			Record: Record{Env: []string{}, Files: []string{}, Tools: map[string][]string{}, AllowSkips: []string{}},
-			Split:  Split{MaxGroups: 4, TargetMinutes: 7},
+			Record:  Record{Env: []string{}, Files: []string{}, Tools: map[string][]string{}, AllowSkips: []string{}},
+			Split:   Split{MaxGroups: 4, TargetMinutes: 7},
+			Changed: Changed{Files: []FileRule{}},
 		}},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -128,5 +129,47 @@ func TestParseErrors(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestParseChanged(t *testing.T) {
+	got, err := Parse([]byte("version: 1\nchecks:\n  u:\n    kind: go\n    changed:\n      files:\n" +
+		"        - {match: [go.mod, go.sum], run: all}\n        - {match: ['**/*.md'], run: none}\n        - {match: ['schema/**'], run: [./db/...]}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []FileRule{
+		{Match: []string{"go.mod", "go.sum"}, All: true, Packages: []string{}},
+		{Match: []string{"**/*.md"}, Packages: []string{}},
+		{Match: []string{"schema/**"}, Packages: []string{"./db/..."}},
+	}
+	if files := got.Checks["u"].Changed.Files; !reflect.DeepEqual(files, want) {
+		t.Fatalf("got %+v", files)
+	}
+}
+
+func TestParseChangedErrors(t *testing.T) {
+	const at = "checks.u.changed.files item"
+	for in, want := range map[string]string{
+		"{other: []}":                               `6:15: checks.u.changed: unknown key "other"`,
+		"{files: x}":                                "checks.u.changed.files must be a list of rules",
+		"{files: [x]}":                              at + " must be a mapping",
+		"{files: [{run: all}]}":                     at + ".match is required",
+		"{files: [{match: [a]}]}":                   at + ".run is required",
+		"{files: [{match: [], run: all}]}":          at + ".match must not be empty",
+		"{files: [{match: [../a], run: all}]}":      at + ".match item must be a glob",
+		"{files: [{match: [/a], run: all}]}":        at + ".match item must be a glob",
+		"{files: [{match: [a**], run: all}]}":       at + ".match item must be a glob",
+		"{files: [{match: ['[a'], run: all}]}":      at + ".match item must be a glob",
+		"{files: [{match: [a], run: some}]}":        at + `.run must be "all", "none" or`,
+		"{files: [{match: [a], run: []}]}":          at + `.run must be "all", "none" or`,
+		"{files: [{match: [a], run: [all]}]}":       at + `.run item must not be "all"`,
+		"{files: [{match: [a], run: [-x]}]}":        at + ".run item must not start with '-'",
+		"{files: [{match: [a], run: all, if: []}]}": `unknown key "if"`,
+	} {
+		_, err := Parse([]byte("version: 1\nchecks:\n  u:\n    kind: go\n\n    changed: " + in + "\n"))
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.HasPrefix(err.Error(), ".devflow.yaml:6:") {
+			t.Errorf("%s: got %v, want %q", in, err, want)
+		}
 	}
 }
