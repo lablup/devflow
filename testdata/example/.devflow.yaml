@@ -1,0 +1,7 @@
+version: 1
+repo:
+  merge_bases: [main]
+  required_checks: [ci]
+checks:
+  unit:
+    kind: go
