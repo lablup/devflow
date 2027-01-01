@@ -26,8 +26,8 @@ const (
 
 // GlobalState reports changes of process-wide state in test files: calls that change the
 // environment, the working directory or the default logger, calls of the forbid functions, and
-// writes to package variables. The bodies of init and of functions taking a *testing.M are
-// not checked.
+// writes to package variables. The bodies of init and of functions and function literals
+// taking a *testing.M are not checked.
 func GlobalState(forbid []Forbidden) *analysis.Analyzer {
 	messages := make(map[string]string, len(forbid))
 	for _, f := range forbid {
@@ -61,10 +61,12 @@ type globalState struct {
 
 // isSetup reports whether fn is init or takes a *testing.M.
 func (c *globalState) isSetup(fn *ast.FuncDecl) bool {
-	if fn.Recv == nil && fn.Name.Name == "init" {
-		return true
-	}
-	for _, field := range fn.Type.Params.List {
+	return fn.Recv == nil && fn.Name.Name == "init" || c.takesM(fn.Type)
+}
+
+// takesM reports whether a function of type fn takes a *testing.M.
+func (c *globalState) takesM(fn *ast.FuncType) bool {
+	for _, field := range fn.Params.List {
 		ptr, ok := types.Unalias(c.pass.TypesInfo.TypeOf(field.Type)).(*types.Pointer)
 		if !ok {
 			continue
@@ -79,6 +81,8 @@ func (c *globalState) isSetup(fn *ast.FuncDecl) bool {
 
 func (c *globalState) inspect(n ast.Node) bool {
 	switch n := n.(type) {
+	case *ast.FuncLit:
+		return !c.takesM(n.Type)
 	case *ast.CallExpr:
 		c.call(n)
 	case *ast.AssignStmt:
@@ -116,12 +120,30 @@ func (c *globalState) call(call *ast.CallExpr) {
 			c.pass.Reportf(call.Pos(), "%s %s", name, environmentAdvice)
 		case "os.Chdir":
 			c.pass.Reportf(call.Pos(), "%s %s", name, directoryAdvice)
-		case "log/slog.SetDefault", "log.SetOutput", "log.SetFlags", "log.SetPrefix":
+		case "log/slog.SetDefault", "log/slog.SetLogLoggerLevel", "log.SetOutput", "log.SetFlags", "log.SetPrefix":
 			c.pass.Reportf(call.Pos(), "%s %s", name, loggerAdvice)
+		case "(*log.Logger).SetOutput", "(*log.Logger).SetFlags", "(*log.Logger).SetPrefix":
+			if c.onDefaultLogger(call) {
+				c.pass.Reportf(call.Pos(), "log.Default().%s %s", callee.Name(), loggerAdvice)
+			}
 		default:
 			c.testingCall(call, callee)
 		}
 	}
+}
+
+// onDefaultLogger reports whether call is a method call on the result of log.Default().
+func (c *globalState) onDefaultLogger(call *ast.CallExpr) bool {
+	selector, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	receiver, ok := ast.Unparen(selector.X).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	fn, ok := typeutil.Callee(c.pass.TypesInfo, receiver).(*types.Func)
+	return ok && fn.FullName() == "log.Default"
 }
 
 // testingCall reports Setenv and Chdir of testing.T, B, F and TB.

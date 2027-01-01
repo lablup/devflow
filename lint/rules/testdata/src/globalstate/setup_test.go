@@ -22,6 +22,23 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+func TestLiterals(t *testing.T) {
+	run := func(m *testing.M) {
+		limit = 3
+		_ = os.Setenv("A", "1")
+		func() { shared = 3 }()
+	}
+	_ = run
+	other := func(t *testing.T) {
+		limit = 4 // want `package variable limit`
+	}
+	_ = other
+}
+
+var runner = func(m *testing.M) {
+	limit = 5
+}
+
 type setup struct{}
 
 // A method named init is not the init function.

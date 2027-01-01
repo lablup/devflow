@@ -2,7 +2,7 @@
 
 Shared checks for Go repositories.
 
-테스트의 전역 상태 변경을 찾는 golangci-lint plugin 은 [`lint/README.md`](lint/README.md) 에 있습니다.
+The golangci-lint plugin that finds changes of global state in tests is described in [`lint/README.md`](lint/README.md).
 
 `devflow plan` splits the targets of a check into groups, `devflow run` runs one group, and `devflow gate` compares the results with the plan. Targets with a pass record saved by `devflow record` are left out of the next plan.
 

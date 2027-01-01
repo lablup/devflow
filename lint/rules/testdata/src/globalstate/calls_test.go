@@ -22,6 +22,10 @@ func TestCalls(t *testing.T) {
 	SetFlags(0)                           // want `log.SetFlags changes the default logger`
 	SetPrefix("x")                        // want `log.SetPrefix changes the default logger`
 	defer os.Clearenv()                   // want `os.Clearenv`
+	logging.SetLogLoggerLevel(0)          // want `^log/slog.SetLogLoggerLevel changes the default logger`
+	Default().SetOutput(os.Stderr)        // want `^log.Default\(\).SetOutput changes the default logger`
+	Default().SetFlags(0)                 // want `log.Default\(\).SetFlags changes the default logger`
+	(Default()).SetPrefix("x")            // want `log.Default\(\).SetPrefix changes the default logger`
 }
 
 func BenchmarkCalls(b *testing.B) {
@@ -59,6 +63,13 @@ func TestSameName(t *testing.T) {
 	logger.SetOutput(os.Stdout)
 	logger.SetFlags(0)
 	logger.SetPrefix("x")
+	New(os.Stderr, "", 0).SetFlags(0)
+	// A default logger held in a local variable is not followed.
+	standard := Default()
+	standard.SetOutput(os.Stdout)
+	standard.SetFlags(0)
+	standard.SetPrefix("x")
+	_ = Default().Flags()
 	os := environment{}
 	os.Setenv("A", "1")
 }
