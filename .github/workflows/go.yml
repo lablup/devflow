@@ -1,0 +1,409 @@
+name: go
+
+# Runs one devflow check of a Go repository. Inputs and behaviour: docs/go-workflow.md.
+on:
+  workflow_call:
+    inputs:
+      check:
+        description: Check name in .devflow.yaml
+        type: string
+        required: true
+      prepare:
+        description: Command run before planning, testing and compiling
+        type: string
+        default: ""
+      fetch-depth:
+        description: Depth of the checkout, 0 for the full history
+        type: number
+        default: 1
+      test-command:
+        description: Command that runs one group and writes $DEVFLOW_RESULT
+        type: string
+        default: devflow run --plan "$DEVFLOW_PLAN" --group "$DEVFLOW_GROUP" --out "$DEVFLOW_RESULT"
+      verify-command:
+        description: Command that checks the results after the gate passed
+        type: string
+        default: ""
+      db-image:
+        description: PostgreSQL image of the database service, empty for none
+        type: string
+        default: ""
+      env:
+        description: Lines of NAME=value, no secrets
+        type: string
+        default: ""
+      all:
+        description: Ignore pass records
+        type: boolean
+        default: false
+      go-version-file:
+        description: File that names the Go version of the repository
+        type: string
+        default: go.mod
+      runs-on:
+        description: Runner label
+        type: string
+        default: ubuntu-latest
+      timeout-minutes:
+        description: Timeout of each job
+        type: number
+        default: 30
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    outputs:
+      groups: ${{ steps.plan.outputs.groups }}
+      default-branch: ${{ steps.branch.outputs.default }}
+      # Names the artifacts. "Re-run failed jobs" keeps this job and its value,
+      # "Re-run all jobs" leaves the artifacts of earlier attempts unused.
+      attempt: ${{ github.run_attempt }}
+    steps:
+      # devflow is built from the commit of this workflow. It is moved out of
+      # the workspace so that none of it is part of the caller's tree.
+      - &devflow-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .devflow-source
+          persist-credentials: false
+      - &devflow-move
+        run: mv "$GITHUB_WORKSPACE/.devflow-source" "$RUNNER_TEMP/devflow-source"
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ inputs.fetch-depth }}
+          persist-credentials: false
+      - &setup-go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ inputs.go-version-file }}
+          cache: false
+      - &go-dirs
+        id: go
+        run: |
+          build="$(go env GOCACHE)"
+          modules="$(go env GOMODCACHE)"
+          printf 'build=%s\nmodules=%s\n' "$build" "$modules" >> "$GITHUB_OUTPUT"
+      - &go-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go.outputs.build }}
+            ${{ steps.go.outputs.modules }}
+          key: devflow-go:${{ runner.os }}-${{ runner.arch }}:${{ inputs.check }}:${{ github.sha }}
+          restore-keys: "devflow-go:${{ runner.os }}-${{ runner.arch }}:${{ inputs.check }}:"
+      - &devflow-build
+        name: build devflow
+        run: |
+          GOTOOLCHAIN=auto go build -C "$RUNNER_TEMP/devflow-source" -trimpath \
+            -o "$RUNNER_TEMP/devflow/bin/devflow" ./cmd/devflow
+          echo "$RUNNER_TEMP/devflow/bin" >> "$GITHUB_PATH"
+      - &set-env
+        name: set env
+        if: inputs.env != ''
+        env:
+          LINES_OF_ENV: ${{ inputs.env }}
+        run: |
+          while IFS= read -r line; do
+            line="${line%$'\r'}"
+            if [ -z "$line" ]; then
+              continue
+            fi
+            if [[ ! "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+              echo "::error::each line of the env input must be NAME=value"
+              exit 1
+            fi
+            printf '%s\n' "$line" >> "$GITHUB_ENV"
+          done <<< "$LINES_OF_ENV"
+      - &prepare
+        name: prepare
+        if: inputs.prepare != ''
+        env:
+          PREPARE: ${{ inputs.prepare }}
+        run: bash -eo pipefail -c "$PREPARE"
+      - id: branch
+        name: find the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          default=false
+          if [[ "$GITHUB_EVENT_NAME" != pull_request* ]]; then
+            # Not every event payload names the default branch.
+            branch="${DEFAULT_BRANCH:-$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)}"
+            if [ "$GITHUB_REF" = "refs/heads/$branch" ]; then
+              default=true
+            fi
+          fi
+          echo "default=$default" >> "$GITHUB_OUTPUT"
+      - name: restore pass records
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/devflow/records
+          key: devflow-records:${{ inputs.check }}:${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: "devflow-records:${{ inputs.check }}:"
+      - id: plan
+        name: plan
+        env:
+          CHECK: ${{ inputs.check }}
+          DB_IMAGE: ${{ inputs.db-image }}
+          TEST_COMMAND: ${{ inputs.test-command }}
+          PREPARE: ${{ inputs.prepare }}
+          ALL: ${{ inputs.all }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          TOKEN: ${{ github.token }}
+        run: |
+          plan="$RUNNER_TEMP/devflow/plan.json"
+          args=(--check "$CHECK" --records "$RUNNER_TEMP/devflow/records" --out "$plan")
+          if [ -n "$BASE_SHA" ]; then
+            if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+              auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+              git -c "http.$GITHUB_SERVER_URL/.extraheader=AUTHORIZATION: basic $auth" \
+                fetch --no-tags --depth=1 origin "$BASE_SHA"
+            fi
+            args+=(--config-ref "$BASE_SHA")
+          fi
+          if [ "$ALL" = true ]; then
+            args+=(--all)
+          fi
+          if [ -n "$DB_IMAGE" ]; then
+            args+=(--input "db-image=$DB_IMAGE")
+          fi
+          if [ -n "$TEST_COMMAND" ]; then
+            args+=(--input "test-command=$TEST_COMMAND")
+          fi
+          if [ -n "$PREPARE" ]; then
+            args+=(--input "prepare=$PREPARE")
+          fi
+          devflow plan "${args[@]}"
+          jq -r .reason "$plan"
+          groups="$(jq -c '[.groups[].name]' "$plan")"
+          echo "groups=$groups" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: devflow-plan=${{ inputs.check }}=${{ github.run_attempt }}
+          path: ${{ runner.temp }}/devflow/plan.json
+          if-no-files-found: error
+          overwrite: true
+
+  run:
+    name: run ${{ matrix.group }}
+    needs: plan
+    if: needs.plan.outputs.groups != '[]'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.plan.outputs.groups) }}
+    services:
+      # GitHub does not start a service whose image is empty.
+      db:
+        image: ${{ inputs.db-image }}
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        # Over TCP: the server that initializes the database listens on the
+        # socket only.
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - *devflow-checkout
+      - *devflow-move
+      - *checkout
+      - *setup-go
+      - *go-dirs
+      - *go-restore
+      - *devflow-build
+      - *set-env
+      - *prepare
+      - &download-plan
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: devflow-plan=${{ inputs.check }}=${{ needs.plan.outputs.attempt }}
+          path: ${{ runner.temp }}/devflow
+      - name: test
+        env:
+          TEST_COMMAND: ${{ inputs.test-command }}
+          DEVFLOW_PLAN: ${{ runner.temp }}/devflow/plan.json
+          DEVFLOW_GROUP: ${{ matrix.group }}
+          DEVFLOW_RESULT: ${{ runner.temp }}/devflow/results/${{ matrix.group }}.json
+        run: |
+          mkdir -p "$(dirname "$DEVFLOW_RESULT")"
+          bash -eo pipefail -c "$TEST_COMMAND"
+      # The artifact is replaced even without a result, so that a re-run does
+      # not leave the result of an earlier attempt behind.
+      - name: mark a missing result
+        if: always()
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          results="$RUNNER_TEMP/devflow/results"
+          mkdir -p "$results"
+          if [ ! -f "$results/$GROUP.json" ]; then
+            echo "no result" > "$results/$GROUP.missing"
+          fi
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: devflow-result=${{ inputs.check }}=${{ needs.plan.outputs.attempt }}=${{ matrix.group }}
+          path: ${{ runner.temp }}/devflow/results
+          overwrite: true
+
+  gate:
+    name: gate
+    needs: [plan, run]
+    if: always()
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      - *devflow-checkout
+      - *devflow-move
+      - *checkout
+      - *setup-go
+      - *go-dirs
+      - *go-restore
+      - *devflow-build
+      - *set-env
+      # A failed plan job may leave no plan: the gate step reports that.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: devflow-plan=${{ inputs.check }}=${{ needs.plan.outputs.attempt }}
+          path: ${{ runner.temp }}/devflow
+      - &download-results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: devflow-result=${{ inputs.check }}=${{ needs.plan.outputs.attempt }}=*
+          path: ${{ runner.temp }}/devflow/results
+      - name: gate
+        run: |
+          plan="$RUNNER_TEMP/devflow/plan.json"
+          if [ ! -f "$plan" ]; then
+            echo "gate failed: there is no plan" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          output="$RUNNER_TEMP/devflow/gate.txt"
+          status=0
+          devflow gate --plan "$plan" --results "$RUNNER_TEMP/devflow/results" > "$output" 2>&1 || status=$?
+          cat "$output"
+          {
+            echo '````'
+            cat "$output"
+            echo '````'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: verify
+        if: inputs.verify-command != ''
+        env:
+          VERIFY_COMMAND: ${{ inputs.verify-command }}
+          DEVFLOW_PLAN: ${{ runner.temp }}/devflow/plan.json
+          DEVFLOW_RESULTS: ${{ runner.temp }}/devflow/results
+        run: |
+          mkdir -p "$DEVFLOW_RESULTS"
+          bash -eo pipefail -c "$VERIFY_COMMAND"
+      - name: check the earlier jobs
+        if: always()
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          RUN_RESULT: ${{ needs.run.result }}
+        run: |
+          failed=0
+          for job in "plan=$PLAN_RESULT" "run=$RUN_RESULT"; do
+            case "${job#*=}" in
+              success | skipped) ;;
+              *)
+                echo "gate failed: job ${job%=*} ended with ${job#*=}" | tee -a "$GITHUB_STEP_SUMMARY"
+                failed=1
+                ;;
+            esac
+          done
+          exit "$failed"
+
+  record:
+    name: record
+    needs: [plan, run]
+    # Failed tests are recorded too: record drops their earlier passes.
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      needs.plan.outputs.default-branch == 'true'
+    # One record job at a time: each starts from the record the last one saved.
+    # "max" keeps waiting jobs instead of replacing them, so no removal is lost.
+    concurrency:
+      group: devflow-record:${{ github.repository }}:${{ inputs.check }}
+      cancel-in-progress: false
+      queue: max
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      - *devflow-checkout
+      - *devflow-move
+      - *checkout
+      - *setup-go
+      - *go-dirs
+      - *go-restore
+      - *devflow-build
+      - *download-plan
+      - *download-results
+      - name: restore pass records
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/devflow/records
+          key: devflow-records:${{ inputs.check }}:${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: "devflow-records:${{ inputs.check }}:"
+      - name: record
+        run: |
+          devflow record --plan "$RUNNER_TEMP/devflow/plan.json" \
+            --results "$RUNNER_TEMP/devflow/results" --records "$RUNNER_TEMP/devflow/records"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/devflow/records
+          key: devflow-records:${{ inputs.check }}:${{ github.run_id }}-${{ github.run_attempt }}
+
+  build-cache:
+    name: build cache
+    needs: plan
+    if: needs.plan.outputs.default-branch == 'true'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      - *devflow-checkout
+      - *devflow-move
+      - *checkout
+      - *setup-go
+      - *go-dirs
+      - *go-restore
+      - *devflow-build
+      - *set-env
+      - *prepare
+      - *download-plan
+      # `true` stands in for the test binaries: they are built and vetted with
+      # the arguments of the plan, and no test runs.
+      - name: compile the tests
+        run: |
+          plan="$RUNNER_TEMP/devflow/plan.json"
+          mapfile -t packages < <(jq -r '(.groups[].targets[].name), .recorded[]' "$plan")
+          mapfile -t args < <(jq -r '.args[]' "$plan")
+          cd "$(jq -r .dir "$plan")"
+          go test -exec=true "${packages[@]}" "${args[@]}"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go.outputs.build }}
+            ${{ steps.go.outputs.modules }}
+          key: devflow-go:${{ runner.os }}-${{ runner.arch }}:${{ inputs.check }}:${{ github.sha }}
