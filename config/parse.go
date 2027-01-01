@@ -191,10 +191,16 @@ func (p *parser) check(n *yaml.Node, what string) Check {
 		check.Record, check.Split = Record{}, Split{}
 		check.Commands = map[string][]string{}
 	}
+	if kind == KindCommand {
+		check.Packages, check.Args, check.Always = nil, nil, nil
+		check.Record, check.Split, check.Changed = Record{}, Split{}, Changed{}
+		check.Exclude = []string{}
+	}
+	seen := map[string]bool{}
 	ok := p.mapping(n, what, func(key, value *yaml.Node) bool {
 		field := what + "." + key.Value
-		if kind == KindNode && slices.Contains(goKeys, key.Value) ||
-			kind == KindGo && slices.Contains(nodeKeys, key.Value) {
+		seen[key.Value] = true
+		if slices.Contains(foreignKeys[kind], key.Value) {
 			p.fail(key, "%s is not a key of kind %s", field, kind)
 			return true
 		}
@@ -202,8 +208,8 @@ func (p *parser) check(n *yaml.Node, what string) Check {
 		case "kind":
 			hasKind = true
 			if v, ok := p.str(value, field); ok {
-				if v != KindGo && v != KindNode {
-					p.fail(value, "%s: unsupported kind %q (supported: %s, %s)", field, v, KindGo, KindNode)
+				if v != KindGo && v != KindNode && v != KindCommand {
+					p.fail(value, "%s: unsupported kind %q (supported: %s, %s, %s)", field, v, KindGo, KindNode, KindCommand)
 				}
 				check.Kind = v
 			}
@@ -214,6 +220,35 @@ func (p *parser) check(n *yaml.Node, what string) Check {
 					p.fail(value, "%s must be a relative directory inside the repository", field)
 				}
 				check.Dir = clean
+			}
+		case "default":
+			if value.ShortTag() != "!!bool" || value.Decode(&check.Default) != nil {
+				p.fail(value, "%s must be true or false", field)
+			}
+		case "scope":
+			if v, ok := p.str(value, field); ok {
+				switch {
+				case v != ScopeTests && v != ScopePackages && v != ScopeAll:
+					p.fail(value, "%s must be %q, %q or %q", field, ScopeTests, ScopePackages, ScopeAll)
+				case kind == KindCommand && v == ScopeTests:
+					p.fail(value, "%s must be %q or %q for kind %s", field, ScopePackages, ScopeAll, kind)
+				}
+				check.Scope = v
+			}
+		case "command":
+			check.Command = p.list(value, field, nil)
+			p.notEmpty(value, field)
+		case "files":
+			check.Files = p.globs(value, field)
+			p.notEmpty(value, field)
+		case "exclude":
+			check.Exclude = p.globs(value, field)
+		case "pass":
+			if v, ok := p.str(value, field); ok {
+				if v != PassFiles && v != PassPackages && v != PassNone {
+					p.fail(value, "%s must be %q, %q or %q", field, PassFiles, PassPackages, PassNone)
+				}
+				check.Pass = v
 			}
 		case "packages":
 			check.Packages = p.patterns(value, field)
@@ -249,14 +284,29 @@ func (p *parser) check(n *yaml.Node, what string) Check {
 	if ok && kind == KindNode && len(check.Commands) == 0 && check.Vitest == nil {
 		p.fail(n, "%s needs commands or vitest", what)
 	}
+	if ok && kind == KindCommand {
+		for _, key := range []string{"command", "files", "pass"} {
+			if !seen[key] {
+				p.fail(n, "%s.%s is required", what, key)
+			}
+		}
+	}
 	return check
 }
 
 // Keys of one kind only.
 var (
-	goKeys   = []string{"packages", "args", "always", "record", "split"}
-	nodeKeys = []string{"commands", "vitest"}
+	goKeys      = []string{"packages", "args", "always", "record", "split"}
+	nodeKeys    = []string{"commands", "vitest"}
+	commandKeys = []string{"command", "files", "exclude", "pass"}
 )
+
+// foreignKeys are the keys that a kind does not take.
+var foreignKeys = map[string][]string{
+	KindGo:      slices.Concat(nodeKeys, commandKeys),
+	KindNode:    slices.Concat(goKeys, commandKeys),
+	KindCommand: slices.Concat(goKeys, nodeKeys, []string{"changed"}),
+}
 
 // lookup returns the scalar value of a key of a mapping, or "".
 func lookup(n *yaml.Node, key string) string {
@@ -360,14 +410,8 @@ func (p *parser) fileRule(n *yaml.Node, what string) FileRule {
 		seen[key.Value] = true
 		switch key.Value {
 		case "match":
-			rule.Match = p.list(value, field, func(c *yaml.Node, v string) {
-				if !validGlob(v) {
-					p.fail(c, "%s item must be a glob relative to the repository root, with '**' only as a whole path element", field)
-				}
-			})
-			if value.Kind == yaml.SequenceNode && len(value.Content) == 0 {
-				p.fail(value, "%s must not be empty", field)
-			}
+			rule.Match = p.globs(value, field)
+			p.notEmpty(value, field)
 		case "run":
 			p.run(value, field, &rule)
 		default:
@@ -381,6 +425,21 @@ func (p *parser) fileRule(n *yaml.Node, what string) FileRule {
 		}
 	}
 	return rule
+}
+
+// globs reads a list of globs relative to the repository root.
+func (p *parser) globs(n *yaml.Node, what string) []string {
+	return p.list(n, what, func(c *yaml.Node, v string) {
+		if !validGlob(v) {
+			p.fail(c, "%s item must be a glob relative to the repository root, with '**' only as a whole path element", what)
+		}
+	})
+}
+
+func (p *parser) notEmpty(n *yaml.Node, what string) {
+	if n.Kind == yaml.SequenceNode && len(n.Content) == 0 {
+		p.fail(n, "%s must not be empty", what)
+	}
 }
 
 // noPatterns rejects a rule that names packages.

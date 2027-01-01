@@ -87,6 +87,23 @@ func Changes(root, from, to string) ([]Change, error) {
 	return changes, nil
 }
 
+// Files lists the regular files of the commit, relative to the repository root.
+// Symbolic links and submodules are not among them.
+func Files(root, commit string) ([]string, error) {
+	out, err := git(root, "ls-tree", "-r", "-z", "--full-tree", "--end-of-options", commit)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	// Each entry is "<mode> <type> <object>\t<path>", ended by NUL.
+	for entry := range strings.SplitSeq(string(out), "\x00") {
+		if meta, name, ok := strings.Cut(entry, "\t"); ok && strings.HasPrefix(meta, "100") {
+			files = append(files, name)
+		}
+	}
+	return files, nil
+}
+
 // Export writes the files of the commit below dir, leaving the index and the
 // working tree of the repository alone.
 func Export(root, commit, dir string) error {

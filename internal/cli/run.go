@@ -41,6 +41,9 @@ func runCommand(e env, args []string) error {
 	if err != nil {
 		return err
 	}
+	if p.Command != nil {
+		return e.runCheckCommand(p, group, dir, e.path(*out))
+	}
 	if p.Node != nil {
 		return e.runNode(p, group, repo.root, dir, e.path(*out))
 	}

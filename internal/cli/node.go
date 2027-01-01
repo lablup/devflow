@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/lablup/devflow/config"
 	"github.com/lablup/devflow/internal/gitrepo"
 	"github.com/lablup/devflow/internal/jsonfile"
 	"github.com/lablup/devflow/internal/node"
@@ -21,21 +22,8 @@ import (
 // nodePlan makes the plan of a node check: one group of every command, then one
 // group per Vitest shard. An empty base runs every test.
 func nodePlan(repo repository, dir, check, base string, inputs map[string]string) (plan.Plan, error) {
-	p := plan.Plan{
-		Version: plan.Version,
-		Check:   check,
-		Commit:  repo.commit,
-		Kind:    repo.check.Kind,
-		Dir:     repo.check.Dir,
-		Args:    []string{},
-		Build:   []string{},
-		Record: plan.Record{
-			Env: []string{}, Files: []string{}, Tools: map[string][]string{}, AllowSkips: []string{}, Inputs: inputs,
-		},
-		Groups:   []plan.Group{},
-		Recorded: []string{},
-		Node:     &plan.Node{Commands: repo.check.Commands},
-	}
+	p := untestedPlan(repo, check, inputs)
+	p.Node = &plan.Node{Commands: repo.check.Commands}
 	add := func(names ...string) {
 		g := plan.Group{Name: strconv.Itoa(len(p.Groups) + 1)}
 		for _, name := range names {
@@ -52,7 +40,11 @@ func nodePlan(repo repository, dir, check, base string, inputs map[string]string
 		p.Node.Vitest = vitest
 		run := true
 		why = "every test"
-		if base != "" {
+		switch {
+		case base == "":
+		case repo.check.Scope == config.ScopeAll:
+			why = "every test, by the scope of the check"
+		default:
 			r, err := nodeChanges(repo, dir, base)
 			if err != nil {
 				return p, err
