@@ -43,11 +43,12 @@ var commands = map[string]func(env, []string) error{
 	"build":  buildCommand,
 	"gate":   gateCommand,
 	"record": recordCommand,
+	"verify": verifyCommand,
 	// Used by `devflow run` only.
 	testExec: testExecCommand,
 }
 
-const usage = "usage: devflow <plan|run|build|gate|record> [flags]"
+const usage = "usage: devflow <plan|run|build|gate|record|verify> [flags]"
 
 // Run executes a command line in dir and returns the exit code.
 func Run(dir string, args []string, stdout, stderr io.Writer) int {
@@ -84,15 +85,23 @@ func run(e env, args []string) int {
 // parse parses the flags of a command. Flags named in required must be given,
 // and no flag may be given an empty value.
 func (e env) parse(fs *flag.FlagSet, args []string, required ...string) error {
+	if err := e.parseFlags(fs, args, required...); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	return nil
+}
+
+// parseFlags is parse for a command that takes arguments after its flags.
+func (e env) parseFlags(fs *flag.FlagSet, args []string, required ...string) error {
 	fs.SetOutput(e.stderr)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return err
 		}
 		return errors.New("invalid arguments")
-	}
-	if fs.NArg() > 0 {
-		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
 	given := map[string]bool{}
 	var empty error
