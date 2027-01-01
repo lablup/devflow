@@ -17,8 +17,7 @@ Check tooling shared by repositories. Usage and formats are in `README.md`.
 | `internal/golang/` | `go list`, `go test -json` |
 | `internal/gitrepo/` | git reads |
 | `internal/jsonfile/` | JSON file reads and writes |
-| `lint/devflow/` | golangci-lint module plugin `devflow`. 다른 저장소가 import 하는 공개 패키지 |
-| `lint/rules/` | plugin 의 analyzer. analyzer 마다 파일 하나. 공개 패키지 |
+| `lint/` | golangci-lint module plugin `devflow` 와 analyzer. 다른 저장소가 import 하는 공개 패키지. 규칙과 규칙 추가 방법은 `lint/README.md` |
 | `testdata/example/` | example module of the end-to-end tests |
 
 ## Rules
@@ -35,15 +34,6 @@ Check tooling shared by repositories. Usage and formats are in `README.md`.
 - Write code, comments, error messages, commits and pull requests in concise English.
 - Pin external actions to a commit.
 - The required CI check is named `ci`.
-
-## Lint 규칙 추가
-
-1. `lint/rules/<이름>.go` 에 `*analysis.Analyzer` 를 돌려주는 생성자 함수를 둡니다. 생성된 파일은 건너뛰고, 메시지에 대신 쓸 방법을 적습니다.
-2. `lint/devflow` 의 `BuildAnalyzers` 에 더합니다. 설정이 필요한 경우 `settings` 에 키를 더하고 `New` 에서 검사합니다.
-3. `lint/rules/testdata/src/<이름>/` 에 `// want` 주석을 둔 예를 만들고 `analysistest` 테스트를 더합니다. 찾지 않아야 하는 경우도 넣습니다.
-4. `README.md` 의 Lint 절에 규칙, 예외, 설정을 적습니다.
-
-golangci-lint 본체는 의존성에 더하지 않습니다.
 
 ## Checks
 
