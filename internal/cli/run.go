@@ -15,7 +15,6 @@ func runCommand(e env, args []string) error {
 	planPath := fs.String("plan", "", "plan `file` (required)")
 	groupName := fs.String("group", "", "group `name` (required)")
 	out := fs.String("out", "", "result `file` (required)")
-	configRef := fs.String("config-ref", "", "read the configuration of this git `ref`")
 	if err := e.parse(fs, args, "plan", "group", "out"); err != nil {
 		return err
 	}
@@ -27,14 +26,15 @@ func runCommand(e env, args []string) error {
 	if !ok {
 		return fmt.Errorf("group %q is not in the plan", *groupName)
 	}
-	repo, err := e.repository(*configRef, p.Check)
+	// The configuration is not read: the plan says what to run.
+	repo, err := e.checkout()
 	if err != nil {
 		return err
 	}
 	if repo.commit != p.Commit {
 		return fmt.Errorf("the plan is for commit %s, but %s is checked out", p.Commit, repo.commit)
 	}
-	dir, err := golang.ModuleDir(repo.root, repo.check.Dir)
+	dir, err := golang.ModuleDir(repo.root, p.Dir)
 	if err != nil {
 		return err
 	}
@@ -42,9 +42,18 @@ func runCommand(e env, args []string) error {
 	for i, t := range group.Targets {
 		names[i] = t.Name
 	}
-	targets, ok, err := golang.Test(dir, names, repo.check.Args, e.stdout, e.stderr)
+	targets, failure, err := golang.Test(dir, names, p.Args, e.stdout, e.stderr)
 	if err != nil {
 		return err
+	}
+	failed := len(targets) != len(names)
+	for _, t := range targets {
+		failed = failed || t.Result != result.Pass
+	}
+	// A failure that no target accounts for is recorded for the gate.
+	var unexplained string
+	if !failed {
+		unexplained = failure
 	}
 	err = jsonfile.Write(e.path(*out), result.File{
 		Version: result.Version,
@@ -52,15 +61,15 @@ func runCommand(e env, args []string) error {
 		Commit:  repo.commit,
 		Group:   group.Name,
 		Targets: targets,
+		Error:   unexplained,
 	})
 	if err != nil {
 		return err
 	}
-	failed := !ok || len(targets) != len(names)
-	for _, t := range targets {
-		failed = failed || t.Result != result.Pass
-	}
-	if failed {
+	if failed || unexplained != "" {
+		if unexplained != "" {
+			fmt.Fprintf(e.stderr, "devflow run: %s\n", unexplained)
+		}
 		return errFailed
 	}
 	return nil

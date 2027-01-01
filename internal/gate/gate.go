@@ -34,6 +34,9 @@ func Check(p *plan.Plan, files []result.Named) []string {
 			add("result %s is for commit %s, not %s", f.Path, f.Commit, p.Commit)
 			continue
 		}
+		if f.Error != "" {
+			add("result %s: group %q failed: %s", f.Path, f.Group, f.Error)
+		}
 		for _, t := range f.Targets {
 			if !planned[t.Name] {
 				add("target not in the plan: %s", t.Name)

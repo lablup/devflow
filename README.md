@@ -1,18 +1,18 @@
 # devflow
 
-Go, Node 저장소가 함께 쓰는 검사와 workflow 입니다. 지금은 Go 검사를 지원합니다.
+Shared checks for Go repositories.
 
-`devflow plan` 이 검사의 대상을 묶음으로 나누고, `devflow run` 이 묶음 하나를 실행하고, `devflow gate` 가 계획과 결과를 비교합니다.
+`devflow plan` splits the targets of a check into groups, `devflow run` runs one group, and `devflow gate` compares the results with the plan.
 
-## 설치
+## Install
 
 ```sh
 go install github.com/lablup/devflow/cmd/devflow@main
 ```
 
-## 설정
+## Configuration
 
-저장소 루트의 `.devflow.yaml` 입니다.
+`.devflow.yaml` at the repository root.
 
 ```yaml
 version: 1
@@ -27,47 +27,47 @@ checks:
     args: [-race]
 ```
 
-| 키 | 필수 | 내용 |
+| Key | Required | Content |
 |---|---|---|
-| `version` | 예 | `1` |
-| `repo.merge_bases` | 아니오 | 문자열 목록 |
-| `repo.required_checks` | 아니오 | 문자열 목록 |
-| `checks.<이름>` | 아니오 | 검사. 이름은 영문자나 숫자로 시작하고 영문자, 숫자, `.`, `_`, `-` 로 100자까지입니다. 대소문자만 다른 이름은 함께 쓸 수 없습니다 |
-| `checks.<이름>.kind` | 예 | `go` |
-| `checks.<이름>.dir` | 아니오 | 모듈 디렉터리. 기본 `.`, 저장소 안이어야 합니다 |
-| `checks.<이름>.packages` | 아니오 | `go list` 패턴. 기본 `["./..."]` |
-| `checks.<이름>.args` | 아니오 | `go test` 에 더하는 인자 |
+| `version` | yes | `1` |
+| `repo.merge_bases` | no | list of strings |
+| `repo.required_checks` | no | list of strings |
+| `checks.<name>` | no | a check. The name starts with a letter or digit and has up to 100 letters, digits, `.`, `_` or `-`. Names cannot differ only in case |
+| `checks.<name>.kind` | yes | `go` |
+| `checks.<name>.dir` | no | module directory. Default `.`, inside the repository |
+| `checks.<name>.packages` | no | `go list` patterns, each matching at least one package. Default `["./..."]` |
+| `checks.<name>.args` | no | arguments added to `go test` |
 
-모르는 키, 중복 키, 잘못된 형식과 값은 `.devflow.yaml:줄:칸: 메시지` 로 모두 알립니다. YAML 문법 오류의 칸은 항상 1 입니다.
+Unknown keys, duplicate keys and invalid types or values are all reported as `.devflow.yaml:line:column: message`. The location of a YAML syntax error is approximate.
 
-Go 코드에서는 `github.com/lablup/devflow/config` 패키지로 읽습니다.
+Go code reads the file with the `github.com/lablup/devflow/config` package.
 
-## 명령
+## Commands
 
 ```sh
-devflow plan --check <이름> [--config-ref <git ref>] [--records <디렉터리>] [--all] [--out <파일>]
-devflow run --plan <파일> --group <이름> --out <파일> [--config-ref <git ref>]
-devflow gate --plan <파일> --results <디렉터리>
-devflow record --plan <파일> --results <디렉터리> --records <디렉터리>
+devflow plan --check <name> [--config-ref <git ref>] [--records <dir>] [--all] [--out <file>]
+devflow run --plan <file> --group <name> --out <file>
+devflow gate --plan <file> --results <dir>
+devflow record --plan <file> --results <dir> --records <dir>
 ```
 
-- `--config-ref`: 그 ref 의 `.devflow.yaml` 을 읽습니다. PR 에서는 머지 base 를 지정합니다. ref 가 없으면 에러이고, ref 에 파일이 없는 경우만 작업 트리의 파일을 쓰고 stderr 로 알립니다.
-- `plan`: 모든 패키지를 묶음 하나(`1`)로 냅니다. 패턴에 맞는 패키지가 없으면 에러입니다. `--records` 는 기록의 형식만 확인합니다.
-- `run`: 계획의 commit 이 checkout 되어 있어야 합니다. `go test` 의 출력은 stdout 에 냅니다. 실패가 있어도 결과 파일을 쓴 후 1 로 끝납니다.
-- `gate`: 계획의 모든 대상에 `pass` 결과가 정확히 하나 있어야 통과합니다. 결과 디렉터리는 하위 디렉터리까지 `*.json` 을 모두 읽습니다. 묶음이 0개인 계획은 결과 없이 통과합니다.
-- `record`: `<디렉터리>/<검사 이름>.json` 을 읽어 다시 씁니다. 파일이 없으면 빈 기록을 씁니다. 항목은 아직 더하지 않습니다.
+- `--config-ref`: reads `.devflow.yaml` of that ref. A pull request gives its merge base. A missing ref is an error; only if the ref has no file is the working tree file read, with a notice on stderr.
+- `plan`: puts every package in one group (`1`). `--records` only checks the format of the records.
+- `run`: runs what the plan says without reading `.devflow.yaml`. The commit of the plan must be checked out. The `go test` output goes to stdout. On failure it writes the result file, then exits 1.
+- `gate`: passes only if every planned target has exactly one `pass` result and no result has an `error`. It reads every `*.json` below the results directory. A plan without groups passes without results.
+- `record`: reads `<dir>/<check>.json` and writes it back, or writes an empty record if there is none. No entries are added yet.
 
-| 종료 코드 | 뜻 |
+| Exit code | Meaning |
 |---|---|
-| 0 | 통과 |
-| 1 | 검사 실패 |
-| 2 | 사용법, 설정, 입력 에러 |
+| 0 | passed |
+| 1 | check failed |
+| 2 | usage, configuration or input error |
 
-## JSON 형식
+## JSON formats
 
-모르는 필드가 있는 파일은 에러입니다.
+A file with an unknown field is an error.
 
-### 계획
+### Plan
 
 ```json
 {
@@ -75,6 +75,9 @@ devflow record --plan <파일> --results <디렉터리> --records <디렉터리>
   "check": "unit",
   "commit": "<commit>",
   "reason": "every target selected",
+  "kind": "go",
+  "dir": ".",
+  "args": [],
   "groups": [
     {"name": "1", "targets": [{"name": "example.com/example/calc", "hash": "", "estimate_seconds": 0}]}
   ],
@@ -82,9 +85,9 @@ devflow record --plan <파일> --results <디렉터리> --records <디렉터리>
 }
 ```
 
-`recorded` 는 통과 기록으로 건너뛴 대상입니다. `hash`, `estimate_seconds`, `recorded` 는 아직 비어 있습니다.
+`recorded` lists the targets skipped because of a pass record. `hash`, `estimate_seconds` and `recorded` are still empty.
 
-### 결과
+### Result
 
 ```json
 {
@@ -94,13 +97,14 @@ devflow record --plan <파일> --results <디렉터리> --records <디렉터리>
   "group": "1",
   "targets": [
     {"name": "example.com/example/calc", "result": "pass", "seconds": 0.2, "failed_tests": [], "skipped_tests": []}
-  ]
+  ],
+  "error": ""
 }
 ```
 
-`result` 는 `pass`, `fail` 입니다. 테스트 파일이 없는 패키지는 `pass`, 빌드 실패는 `fail` 입니다. 결과를 받지 못한 대상은 적지 않습니다.
+`result` is `pass` or `fail`. A package without test files is `pass`, a build failure is `fail`. A target without a result is left out. `error` says why `go test` failed when no target failed or is missing.
 
-### 기록
+### Record
 
 ```json
 {

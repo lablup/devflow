@@ -43,6 +43,9 @@ func planCommand(e env, args []string) error {
 		Check:    *check,
 		Commit:   repo.commit,
 		Reason:   selection.Reason,
+		Kind:     repo.check.Kind,
+		Dir:      repo.check.Dir,
+		Args:     repo.check.Args,
 		Groups:   plan.Split(selection.Targets),
 		Recorded: selection.Recorded,
 	}

@@ -27,6 +27,8 @@ type File struct {
 	Commit  string   `json:"commit"`
 	Group   string   `json:"group"`
 	Targets []Target `json:"targets"`
+	// Error is why the run failed when no target did. It is empty otherwise.
+	Error string `json:"error"`
 }
 
 // Target is the outcome of one target.

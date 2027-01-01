@@ -8,6 +8,7 @@ import (
 	"io"
 	"os/exec"
 	"slices"
+	"strings"
 
 	"github.com/lablup/devflow/internal/result"
 )
@@ -23,8 +24,9 @@ type event struct {
 // Test runs `go test -json` on the packages, writing its output to stdout.
 //
 // It returns the outcome of each package that reported one, in the order of
-// packages. ok is false if go test exited with a failure.
-func Test(dir string, packages, args []string, stdout, stderr io.Writer) (targets []result.Target, ok bool, err error) {
+// packages. failure describes the failed exit of go test and is empty when it
+// succeeded.
+func Test(dir string, packages, args []string, stdout, stderr io.Writer) (targets []result.Target, failure string, err error) {
 	// Packages come first: after a flag go test does not know, the rest of
 	// the line goes to the test binary.
 	cmd := exec.Command("go", slices.Concat([]string{"test", "-json"}, packages, args)...)
@@ -32,27 +34,35 @@ func Test(dir string, packages, args []string, stdout, stderr io.Writer) (target
 	cmd.Stderr = stderr
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, false, err
+		return nil, "", err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, false, fmt.Errorf("go test: %w", err)
+		return nil, "", fmt.Errorf("go test: %w", err)
 	}
 	c := newCollector(packages)
 	readErr := c.read(pipe, stdout)
 	waitErr := cmd.Wait()
 	if readErr != nil {
-		return nil, false, fmt.Errorf("go test: %w", readErr)
+		return nil, "", fmt.Errorf("go test: %w", readErr)
 	}
 	var exit *exec.ExitError
 	if waitErr != nil && !errors.As(waitErr, &exit) {
-		return nil, false, fmt.Errorf("go test: %w", waitErr)
+		return nil, "", fmt.Errorf("go test: %w", waitErr)
 	}
-	return c.targets(), waitErr == nil, nil
+	if waitErr != nil {
+		failure = "go test: " + waitErr.Error()
+		if len(c.others) > 0 {
+			failure += " (failed packages outside the targets: " + strings.Join(c.others, ", ") + ")"
+		}
+	}
+	return c.targets(), failure, nil
 }
 
 type collector struct {
 	packages []string
 	results  map[string]*result.Target
+	// others lists failed packages that are not in packages.
+	others []string
 }
 
 func newCollector(packages []string) *collector {
@@ -88,6 +98,9 @@ func (c *collector) read(r io.Reader, out io.Writer) error {
 func (c *collector) add(e event) {
 	t := c.results[e.Package]
 	if t == nil {
+		if e.Action == "fail" && e.Test == "" && e.Package != "" {
+			c.others = append(c.others, e.Package)
+		}
 		return
 	}
 	if e.Test != "" {

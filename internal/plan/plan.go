@@ -4,6 +4,7 @@ package plan
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/lablup/devflow/config"
@@ -15,11 +16,15 @@ const Version = 1
 
 // Plan is the output of `devflow plan`.
 type Plan struct {
-	Version int     `json:"version"`
-	Check   string  `json:"check"`
-	Commit  string  `json:"commit"`
-	Reason  string  `json:"reason"`
-	Groups  []Group `json:"groups"`
+	Version int    `json:"version"`
+	Check   string `json:"check"`
+	Commit  string `json:"commit"`
+	Reason  string `json:"reason"`
+	// Kind, Dir and Args are how `devflow run` executes the targets.
+	Kind   string   `json:"kind"`
+	Dir    string   `json:"dir"`
+	Args   []string `json:"args"`
+	Groups []Group  `json:"groups"`
 	// Recorded lists the targets skipped because of a pass record.
 	Recorded []string `json:"recorded"`
 }
@@ -57,6 +62,12 @@ func (p *Plan) validate() error {
 		return fmt.Errorf("invalid check name %q", p.Check)
 	case p.Commit == "":
 		return errors.New("commit is missing")
+	case p.Kind != config.KindGo:
+		return fmt.Errorf("unsupported kind %q", p.Kind)
+	case !filepath.IsLocal(p.Dir):
+		return fmt.Errorf("dir %q is not inside the repository", p.Dir)
+	case p.Args == nil:
+		return errors.New("args is missing")
 	case p.Groups == nil:
 		return errors.New("groups is missing")
 	}

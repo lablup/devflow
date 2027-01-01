@@ -103,19 +103,31 @@ func (e env) parse(fs *flag.FlagSet, args []string, required ...string) error {
 	return nil
 }
 
-// repository is the checked-out repository and the settings of one check.
-type repository struct {
+// checkout is the repository that devflow runs in.
+type checkout struct {
 	root, commit string
-	check        config.Check
+}
+
+func (e env) checkout() (checkout, error) {
+	var c checkout
+	var err error
+	if c.root, err = gitrepo.Root(e.dir); err != nil {
+		return c, err
+	}
+	c.commit, err = gitrepo.Head(c.root)
+	return c, err
+}
+
+// repository is the checkout and the settings of one check.
+type repository struct {
+	checkout
+	check config.Check
 }
 
 func (e env) repository(configRef, check string) (repository, error) {
 	var r repository
 	var err error
-	if r.root, err = gitrepo.Root(e.dir); err != nil {
-		return r, err
-	}
-	if r.commit, err = gitrepo.Head(r.root); err != nil {
+	if r.checkout, err = e.checkout(); err != nil {
 		return r, err
 	}
 	cfg, fallback, err := config.Load(r.root, configRef)

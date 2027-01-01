@@ -206,6 +206,83 @@ func TestConfigRef(t *testing.T) {
 	}
 }
 
+func TestRunUsesPlanSettings(t *testing.T) {
+	dir := newRepo(t)
+	config := filepath.Join(dir, ".devflow.yaml")
+	write(t, config, "version: 1\nchecks:\n  unit:\n    kind: go\n    args: [-run, TestSkipped]\n")
+	commit(t, dir)
+	git(t, dir, "branch", "base")
+	write(t, config, "version: 1\nchecks:\n  unit:\n    kind: go\n    args: [-run, NoSuchTest]\n")
+
+	work := t.TempDir()
+	planPath, resultPath := filepath.Join(work, "plan.json"), filepath.Join(work, "1.json")
+	devflow(t, dir, ExitPass, "plan", "--check", "unit", "--config-ref", "base", "--out", planPath)
+	devflow(t, dir, ExitPass, "run", "--plan", planPath, "--group", "1", "--out", resultPath)
+	var f result.File
+	if err := jsonfile.Read(resultPath, &f); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(f.Targets[0].SkippedTests, []string{"TestSkipped"}) {
+		t.Fatalf("the plan's args were not used: %+v", f.Targets)
+	}
+	devflow(t, dir, ExitError, "run", "--plan", planPath, "--group", "1", "--out", resultPath, "--config-ref", "base")
+
+	p := readPlan(t, planPath)
+	for _, change := range []func(*plan.Plan){
+		func(p *plan.Plan) { p.Kind = "node" },
+		func(p *plan.Plan) { p.Dir = "../outside" },
+		func(p *plan.Plan) { p.Args = nil },
+	} {
+		bad := *p
+		change(&bad)
+		if err := jsonfile.Write(planPath, bad); err != nil {
+			t.Fatal(err)
+		}
+		devflow(t, dir, ExitError, "run", "--plan", planPath, "--group", "1", "--out", resultPath)
+	}
+}
+
+func TestFailureOutsideTargets(t *testing.T) {
+	dir := newRepo(t)
+	if err := os.Mkdir(filepath.Join(dir, "extra"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "extra", "extra_test.go"), "package extra\n\nimport \"testing\"\n\nfunc TestExtra(t *testing.T) { t.Fatal(\"fails\") }\n")
+	write(t, filepath.Join(dir, ".devflow.yaml"), "version: 1\nchecks:\n  unit:\n    kind: go\n    packages: [./calc]\n    args: [./extra]\n")
+
+	work := t.TempDir()
+	planPath, results := filepath.Join(work, "plan.json"), filepath.Join(work, "results")
+	devflow(t, dir, ExitPass, "plan", "--check", "unit", "--out", planPath)
+	devflow(t, dir, ExitFail, "run", "--plan", planPath, "--group", "1", "--out", filepath.Join(results, "1.json"))
+	out, _ := devflow(t, dir, ExitFail, "gate", "--plan", planPath, "--results", results)
+	for _, want := range []string{`group "1" failed`, module + "/extra"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}
+
+func TestEveryPatternMatches(t *testing.T) {
+	dir := newRepo(t)
+	if err := os.Mkdir(filepath.Join(dir, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "docs", "a.md"), "docs\n")
+	config := filepath.Join(dir, ".devflow.yaml")
+	packages := func(list string) {
+		write(t, config, "version: 1\nchecks:\n  unit:\n    kind: go\n    packages: ["+list+"]\n")
+	}
+	for _, pattern := range []string{"./docs", "./docs/...", "./absent"} {
+		packages("./calc, " + pattern)
+		_, errOut := devflow(t, dir, ExitError, "plan", "--check", "unit")
+		if !strings.Contains(errOut, "no packages match "+pattern) {
+			t.Errorf("%s: %s", pattern, errOut)
+		}
+	}
+	packages("./calc/, ./greet/..., " + module + "/nodoc, ./calc")
+	devflow(t, dir, ExitPass, "plan", "--check", "unit")
+}
+
 func TestInputErrors(t *testing.T) {
 	dir := newRepo(t)
 	devflow(t, dir, ExitError)
