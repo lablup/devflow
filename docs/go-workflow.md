@@ -1,8 +1,8 @@
 # Go workflow
 
-`.github/workflows/go.yml` 은 `.devflow.yaml` 의 검사 하나를 계획, 묶음마다의 실행, 판정 순서로 돌리는 재사용 workflow 입니다. 검사와 계획의 형식은 [`README.md`](../README.md) 를 따릅니다.
+`.github/workflows/go.yml` is a reusable workflow that runs one check of `.devflow.yaml`: plan, one run per group, gate. Checks and plans are described in [`README.md`](../README.md).
 
-## 호출
+## Calling
 
 ```yaml
 name: test
@@ -25,68 +25,70 @@ jobs:
         DATABASE_URL=postgres://postgres@localhost:5432/postgres?sslmode=disable
 ```
 
-- workflow 는 커밋으로 고정해 호출합니다. `devflow` 명령도 같은 커밋에서 빌드합니다.
-- 권한은 `contents: read` 만 사용하고 비밀 값은 받지 않습니다.
-- 한 실행에서 같은 검사는 한 번만 호출합니다. artifact 이름이 검사 이름으로 정해집니다.
-- `job.workflow_sha` 를 사용하므로 GitHub Enterprise Server 에서는 동작하지 않습니다.
+- Pin the workflow to a commit. The `devflow` command is built from the same commit.
+- It needs `contents: read` only and takes no secrets.
+- Call a check only once in a run: the artifact names come from the check name.
+- It uses `job.workflow_sha`, so it does not work on GitHub Enterprise Server.
 
-## 입력
+## Inputs
 
-| 입력 | 기본값 | 내용 |
+| Input | Default | Content |
 |---|---|---|
-| `check` | 필수 | `.devflow.yaml` 의 검사 이름 |
-| `prepare` | 없음 | 계획, 실행, 컴파일 전에 실행하는 준비 명령 |
-| `fetch-depth` | `1` | checkout 의 깊이. `0` 은 전체 이력 |
-| `test-command` | `devflow run ...` | 묶음 하나를 실행하고 `DEVFLOW_RESULT` 파일을 쓰는 명령 |
-| `verify-command` | 없음 | 판정이 통과한 후 결과를 확인하는 명령. 실패하면 판정 job 이 실패합니다 |
-| `db-image` | 없음 | 실행 job 의 PostgreSQL 이미지. 빈 값이면 DB 를 띄우지 않습니다 |
-| `env` | 없음 | 한 줄에 하나인 `이름=값`. 로그에 남으므로 비밀 값은 넣지 않습니다 |
-| `all` | `false` | 통과 기록을 무시합니다 |
-| `go-version-file` | `go.mod` | Go 버전을 읽는 파일. 루트에 `go.mod` 가 없는 저장소는 지정합니다 |
+| `check` | required | check name in `.devflow.yaml` |
+| `prepare` | none | command run before planning, testing and compiling |
+| `fetch-depth` | `1` | depth of the checkout, `0` for the full history |
+| `test-command` | `devflow run ...` | command that runs one group and writes the `DEVFLOW_RESULT` file |
+| `verify-command` | none | command that checks the results after the gate passed. The gate job fails if it does |
+| `db-image` | none | PostgreSQL image of the run jobs. Empty starts no database |
+| `env` | none | lines of `NAME=value`. They appear in logs, so give no secrets |
+| `all` | `false` | ignore pass records |
+| `go-version-file` | `go.mod` | file that names the Go version. Set it if there is no `go.mod` at the root |
 | `runs-on` | `ubuntu-latest` | runner label |
-| `timeout-minutes` | `30` | job 마다의 시간 제한 |
+| `timeout-minutes` | `30` | timeout of each job |
 
-명령은 저장소 루트에서 `bash -eo pipefail` 로 실행하고 `devflow` 는 `PATH` 에 있습니다.
+`test-command`, `prepare` and `db-image` are hashed with the targets and written into the plan, so give no secrets in them.
 
-| 명령 | 환경 변수 |
+Commands run at the repository root with `bash -eo pipefail`, with `devflow` on `PATH`.
+
+| Command | Environment variables |
 |---|---|
-| `test-command` | `DEVFLOW_PLAN`(계획 파일), `DEVFLOW_GROUP`(묶음 이름), `DEVFLOW_RESULT`(결과 파일) |
-| `verify-command` | `DEVFLOW_PLAN`, `DEVFLOW_RESULTS`(결과 파일의 디렉터리) |
+| `test-command` | `DEVFLOW_PLAN` (plan file), `DEVFLOW_GROUP` (group name), `DEVFLOW_RESULT` (result file) |
+| `verify-command` | `DEVFLOW_PLAN`, `DEVFLOW_RESULTS` (directory of the result files) |
 
-`env` 는 준비 명령, 계획, 실행, 컴파일, 확인에 적용합니다. 판정 job 은 `prepare` 를 실행하지 않습니다.
+`env` applies to preparing, planning, testing, compiling and verifying. The gate job does not run `prepare`.
 
-## job
+## Jobs
 
-| job | 실행 조건 | 하는 일 |
+| Job | Runs | Does |
 |---|---|---|
-| `plan` | 늘 | 통과 기록을 복원하고 `devflow plan` 을 실행합니다. PR 은 base 커밋의 `.devflow.yaml` 을 읽습니다 |
-| `run` | 묶음이 있는 경우 | 묶음마다 `test-command` 를 실행하고 결과를 artifact 로 올립니다. 한 묶음이 실패해도 나머지는 계속합니다 |
-| `gate` | 늘 | `devflow gate` 를 실행하고 출력을 job 요약에 적습니다. 계획이 없거나 앞 job 이 실패, 취소된 경우에도 실패합니다 |
-| `record` | 기본 브랜치의 PR 이 아닌 실행, 계획 성공 | 테스트가 실패해도 `devflow record` 를 실행하고 통과 기록을 저장합니다 |
-| `build cache` | 기본 브랜치의 PR 이 아닌 실행, 계획 성공 | 검사의 모든 패키지를 계획의 `args` 로 컴파일하고 빌드 캐시를 저장합니다. 테스트는 실행하지 않습니다 |
+| `plan` | always | restores the pass records and runs `devflow plan`. A pull request reads `.devflow.yaml` of its base commit |
+| `run` | if there are groups | runs `test-command` per group and uploads the results. A failed group does not stop the others |
+| `gate` | always | runs `devflow gate` and writes its output to the job summary. It also fails without a plan, or if an earlier job failed or was cancelled |
+| `record` | default branch, not for pull requests, plan passed | runs `devflow record`, also after failed tests, and saves the pass records |
+| `build cache` | default branch, not for pull requests, plan passed | compiles every package of the check with the `args` of the plan and saves the build cache. No test runs |
 
-PR 의 `.devflow.yaml` 변경은 머지 후 적용됩니다. base 에 파일이 없으면 PR 의 파일을 읽고, 파일은 있는데 검사가 없으면 계획이 실패합니다.
+A pull request's change to `.devflow.yaml` applies after the merge. If the base has no file, the file of the pull request is read; if the base file lacks the check, planning fails.
 
-DB 는 `postgres` 사용자, 비밀번호 없음(`POSTGRES_HOST_AUTH_METHOD=trust`), `localhost:5432` 입니다.
+The database has the user `postgres`, no password (`POSTGRES_HOST_AUTH_METHOD=trust`) and listens on `localhost:5432`.
 
-필수 검사로 지정하는 check 이름은 `<호출하는 job 이름> / gate` 입니다.
+The check to require is `<name of the calling job> / gate`.
 
-## 통과 기록과 캐시
+## Pass records and caches
 
-| 캐시 | key | 저장 | 복원 |
+| Cache | Key | Saved by | Restored by |
 |---|---|---|---|
-| 통과 기록 | `devflow-records:<check>:<run id>-<attempt>` | `record` | `plan`, `record` 가 가장 최근 것 |
-| 빌드와 module | `devflow-go:<os>-<arch>:<check>:<sha>` | `build cache` | 모든 job 이 가장 최근 것 |
+| pass records | `devflow-records:<check>:<run id>-<attempt>` | `record` | `plan` and `record`, the most recent |
+| build and modules | `devflow-go:<os>-<arch>:<check>:<sha>` | `build cache` | every job, the most recent |
 
-- `setup-go` 의 캐시는 끕니다.
-- 동시에 끝난 기본 브랜치의 실행은 뒤에 저장한 기록이 남습니다. 빠진 기록의 패키지는 다시 실행됩니다.
+- The cache of `setup-go` is off.
+- `record` jobs of a check run one at a time. Up to 100 wait; GitHub cancels those beyond, and does not guarantee their order.
 
-## Fork PR
+## Fork pull requests
 
-- `pull_request` 로 호출하면 비밀 값 없이 실행됩니다.
-- `record` 와 `build cache` 는 실행하지 않습니다. PR 실행이 만든 캐시는 GitHub 이 그 PR 의 범위로 제한하므로 기본 브랜치의 캐시는 바뀌지 않습니다.
-- `pull_request_target` 으로는 호출하지 않습니다. PR 의 코드가 아닌 base 를 checkout 합니다.
+- Called on `pull_request`, the workflow runs without secrets.
+- `record` and `build cache` do not run. GitHub scopes caches of a pull request run to that pull request, so the caches of the default branch do not change.
+- Do not call it on `pull_request_target`: it checks out the base, not the code of the pull request.
 
-## 예제
+## Example
 
-`.github/workflows/example.yml` 이 루트 `.devflow.yaml` 의 `example` 검사(`testdata/example`)로 `go.yml` 을 호출합니다. `go.yml`, `example.yml`, `.devflow.yaml` 이 바뀐 PR 과 `main` push 에서만 실행합니다.
+`.github/workflows/example.yml` calls `go.yml` with the check `example` of the root `.devflow.yaml` (`testdata/example`). It runs on pull requests and `main` pushes that change the workflows, the configuration, devflow or the example.
