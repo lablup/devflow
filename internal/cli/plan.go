@@ -14,6 +14,12 @@ import (
 	"github.com/lablup/devflow/internal/record"
 )
 
+// Values of --scope.
+const (
+	scopeAll     = "all"
+	scopeChanged = "changed"
+)
+
 // inputFlag collects --input name=value.
 type inputFlag map[string]string
 
@@ -39,10 +45,20 @@ func planCommand(e env, args []string) error {
 	records := fs.String("records", "", "`directory` of pass records")
 	all := fs.Bool("all", false, "ignore pass records")
 	out := fs.String("out", "", "write the plan to this `file` instead of stdout")
+	scopeName := fs.String("scope", scopeAll, "`all` targets, or those of the changed files")
+	base := fs.String("base", "", "git `ref` that --scope changed compares with")
 	given := inputFlag{}
 	fs.Var(given, "input", "`name=value` that the results depend on (repeatable)")
 	if err := e.parse(fs, args, "check"); err != nil {
 		return err
+	}
+	switch {
+	case *scopeName != scopeAll && *scopeName != scopeChanged:
+		return fmt.Errorf("--scope must be %q or %q", scopeAll, scopeChanged)
+	case *scopeName == scopeChanged && *base == "":
+		return errors.New("--scope changed requires --base")
+	case *scopeName == scopeAll && *base != "":
+		return errors.New("--base requires --scope changed")
 	}
 	repo, err := e.repository(*configRef, *check)
 	if err != nil {
@@ -69,6 +85,15 @@ func planCommand(e env, args []string) error {
 		if always, err = golang.List(dir, repo.check.Always, e.stderr); err != nil {
 			return fmt.Errorf("always: %w", err)
 		}
+	}
+	build, scopeReason := []string{}, ""
+	if *scopeName == scopeChanged {
+		var why string
+		if names, why, err = changedScope(repo, dir, *base, names, always, e.stderr); err != nil {
+			return err
+		}
+		// Every package is built, whatever is tested.
+		build, scopeReason = repo.check.Packages, why+"; "
 	}
 	settings := plan.Record{
 		Env:        repo.check.Record.Env,
@@ -109,10 +134,11 @@ func planCommand(e env, args []string) error {
 		Version:  plan.Version,
 		Check:    *check,
 		Commit:   repo.commit,
-		Reason:   selection.Reason + "; " + why,
+		Reason:   scopeReason + selection.Reason + "; " + why,
 		Kind:     repo.check.Kind,
 		Dir:      repo.check.Dir,
 		Args:     repo.check.Args,
+		Build:    build,
 		Record:   settings,
 		Groups:   groups,
 		Recorded: selection.Recorded,

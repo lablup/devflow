@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lablup/devflow/config"
@@ -12,7 +13,7 @@ import (
 )
 
 // Version is the plan format version.
-const Version = 2
+const Version = 3
 
 // Plan is the output of `devflow plan`.
 type Plan struct {
@@ -24,6 +25,8 @@ type Plan struct {
 	Kind string   `json:"kind"`
 	Dir  string   `json:"dir"`
 	Args []string `json:"args"`
+	// Build holds the `go list` patterns that `devflow build` builds.
+	Build []string `json:"build"`
 	// Record is what the target hashes include besides the sources.
 	Record Record  `json:"record"`
 	Groups []Group `json:"groups"`
@@ -82,6 +85,10 @@ func (p *Plan) validate() error {
 		return fmt.Errorf("dir %q is not inside the repository", p.Dir)
 	case p.Args == nil:
 		return errors.New("args is missing")
+	case p.Build == nil:
+		return errors.New("build is missing")
+	case slices.ContainsFunc(p.Build, func(s string) bool { return s == "" || strings.HasPrefix(s, "-") }):
+		return errors.New("invalid build pattern")
 	case p.Groups == nil:
 		return errors.New("groups is missing")
 	}
