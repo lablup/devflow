@@ -4,7 +4,7 @@ Shared checks for Go and Node repositories.
 
 The golangci-lint plugin that finds changes of global state in tests is described in [`lint/README.md`](lint/README.md).
 
-`devflow plan` splits the targets of a check into groups, `devflow run` runs one group, and `devflow gate` compares the results with the plan. Targets with a pass record saved by `devflow record` are left out of the next plan. With the scope of changed files ("Changed scope"), `devflow build` builds every package.
+`devflow plan` splits the targets of a check into groups, `devflow run` runs one group, and `devflow gate` compares the results with the plan. Targets with a pass record saved by `devflow record` are left out of the next plan. With the scope of changed files ("Changed scope"), `devflow build` builds every package, except for a check of `scope: tests`.
 
 The reusable workflow that Go repositories call is described in [`docs/go-workflow.md`](docs/go-workflow.md).
 
@@ -194,7 +194,7 @@ The `scope` of a check decides what `plan --scope changed` selects:
 | `scope` | Selected |
 |---|---|
 | `packages` (default) | as described below and in "Changed scope of Node checks" and "Command checks" |
-| `tests` | for now the same as `packages`: whole packages and test files, not single test functions. An error for `kind: command` |
+| `tests` | only the tests that were added or changed ("Changed tests"). An error for `kind: command` |
 | `all` | every target. The build of a Go check is the same as with `packages`, and the base is not read. `reason` names the scope of the check |
 
 The changed files of `plan --scope changed --base <ref>` are the commit difference from the merge base of `<ref>` and HEAD to HEAD. A rename is a deletion and an addition. Uncommitted changes are not seen. It is an error if there is no merge base, as in a shallow clone.
@@ -211,6 +211,25 @@ A file that belongs to no package (`go.mod`, `go.sum`, nested modules, files out
 
 The selected targets are those of the changed packages, those the rules pick and those of `always`. Pass records and grouping then apply. Packages that depend on a changed package are not selected. `reason` gives the scope and the numbers selected, or, when every target runs, the first 3 files that caused it and how many more.
 
+### Changed tests
+
+With `scope: tests`, code that is not a test selects nothing, and `always` and `changed.files` do not apply. Tests that use a changed function or helper are not looked for. Without a changed test there is no target and `gate` passes.
+
+Go:
+
+- Selected are the functions that `go test -run` runs (`Test*`, `Fuzz*` and `Example*` with expected output, without `TestMain`) of changed `_test.go` files that are new or whose source differs from the merge base. Functions are compared per package (directory and package name), so a function moved unchanged to another file of the package is not selected. A change of the comment above a function does not count.
+- Only targets of the check and the test files that the build flags of `args` compile count.
+- The target lists the names in `tests`. `run` tests each such package on its own with a `-run` that matches exactly those names, replacing any `-run` of `args`.
+- `build` is `[]` and the `hash` is `""`. `record` changes neither the pass records nor the `timings` of the target.
+
+Vitest:
+
+- Selected are the added and changed files of the package in `dir` itself (not of a nested package) that are named `*.test.*` or `*.spec.*` and are JS or TS sources, not deleted files or symbolic links. They run without shards; without one there is no Vitest target. The commands of the check still run.
+- A file outside the `include` of the Vitest configuration does not run, and a run that finds no test passes.
+- A test that is compiled only now, by a changed build tag or file name, is not selected if its function is unchanged.
+- A positional argument in `vitest.args` is another file filter, so tests that did not change run too.
+- Vitest takes a file argument as a part of a path, so `run` excludes the other tracked files of `dir` whose path contains a selected one (`a.test.tsx` for `a.test.ts`). A path that a selected file ends with is not excluded. This does not work if the configuration sets `root` or `dir` to another directory, or for untracked files: these may run too.
+
 ## Node plans and runs
 
 - Each command is a target with its name. Each Vitest shard is a target, `vitest`, or `vitest:<i>/<n>` with several shards.
@@ -222,7 +241,7 @@ The selected targets are those of the changed packages, those the rules pick and
 
 ### Changed scope of Node checks
 
-Every command always runs. The Vitest tests depend on the changed files; the first matching item applies to a file.
+Every command always runs. With `scope: packages` the Vitest tests depend on the changed files; the first matching item applies to a file.
 
 1. Every test: lockfiles, `package.json`, `pnpm-workspace.yaml`, `tsconfig*.json`, Vite and Vitest configurations, `*.config.{js,ts,cjs,mjs,cts,mts}`, files whose name starts with `.` and files below a `__mocks__` directory, at any depth.
 2. The first matching rule of `changed.files`: `all` runs every test, `none` ignores the file.
@@ -278,6 +297,7 @@ The sha256, per target, of the following. Modification times and absolute paths 
 A target whose inputs cannot all be known is not recorded.
 
 - targets matching `always`
+- targets of changed tests (`scope: tests`), of which only some tests run
 - targets that cannot be hashed: a package or dependency that does not load, a symbolic link to a directory in `testdata`, `-overlay`, `-modfile`, `-toolexec`, `-pgo=<file>`, a `GOFLAGS` that cannot be split
 - failed targets, and targets whose hash before the run differs from the plan
 - targets with a skipped test that is not in `allow_skips`
@@ -318,7 +338,7 @@ The plan and result formats are version `4`.
 
 `command.args` are the arguments added to `command.command`, relative to `dir`; `[]` without arguments.
 
-`vitest` is `null` for a check without Vitest. `related` lists the changed sources relative to the repository root; `[]` means every test.
+`vitest` is `null` for a check without Vitest. `related` lists the changed sources relative to the repository root; `[]` means every test, unless `files` is set. `files`, present with changed tests only, lists the test files that run, relative to the repository root.
 
 A Vitest target of a result has `tests`, the number of tests that ran. Its `failed_tests` and `skipped_tests` are `<file relative to dir> > <test name>`; a file that failed without a failed test is listed by its name alone.
 
@@ -348,9 +368,11 @@ A Vitest target of a result has `tests`, the number of tests that ran. Its `fail
 }
 ```
 
+A Go target of changed tests also has `tests`, the names of the only tests that run.
+
 `recorded` lists the targets skipped because of a pass record. `record` holds the names of environment variables only. The `hash` of a target that is never recorded is `""`. `estimate_seconds` is the expected run time in seconds.
 
-`build` holds the `go list` patterns that `devflow build` builds: the `packages` of the check with `changed`, `[]` with `all`.
+`build` holds the `go list` patterns that `devflow build` builds: the `packages` of the check with `changed`, `[]` with `all` and with `scope: tests`.
 
 ### Result
 

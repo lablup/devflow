@@ -41,7 +41,7 @@ jobs:
 | `verify-command` | none | command that checks the results after the gate passed. The gate job fails if it does |
 | `db-image` | none | PostgreSQL image of the run jobs. Empty starts no database |
 | `env` | none | lines of `NAME=value`. They appear in logs, so give no secrets |
-| `scope` | `all` | `changed` tests only what a pull request changes (`devflow plan --scope changed`) and builds every package. Runs that are not for a pull request always use `all`. Any other value fails the run |
+| `scope` | `all` | `changed` tests only what a pull request changes (`devflow plan --scope changed`) and builds every package, except for a check of `scope: tests`. Runs that are not for a pull request always use `all`. Any other value fails the run |
 | `all` | `false` | ignore pass records |
 | `go-version-file` | `go.mod` | file that names the Go version. Set it if there is no `go.mod` at the root |
 | `runs-on` | `ubuntu-latest` | runner label |

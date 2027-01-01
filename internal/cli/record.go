@@ -40,6 +40,10 @@ func recordCommand(e env, args []string) error {
 	hashes := map[string]string{}
 	for _, g := range p.Groups {
 		for _, t := range g.Targets {
+			// Some tests of a package say nothing of its pass or run time.
+			if len(t.Tests) > 0 {
+				continue
+			}
 			hashes[t.Name] = t.Hash
 		}
 	}
