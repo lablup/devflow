@@ -215,3 +215,24 @@ func TestParseNodeErrors(t *testing.T) {
 		}
 	}
 }
+
+// Every key of either kind is reported with its location, not a panic, when the
+// kind is missing or unknown.
+func TestParseKeysWithoutKind(t *testing.T) {
+	const prefix = "version: 1\nchecks:\n  u:\n"
+	for _, key := range []string{
+		"dir: a", "packages: [./a]", "args: [a]", "always: [./a]", "record: {tools: {n: [n]}}", "split: {max_groups: 1}",
+		"changed: {files: [{match: [a], run: [./a]}]}", "commands: {lint: [a]}", "commands: {vitest: []}", "vitest: {shards: 2}",
+	} {
+		for kind, want := range map[string]string{
+			"":                 "4:5: checks.u.kind is required",
+			"    kind: rust\n": `4:11: checks.u.kind: unsupported kind "rust"`,
+			"    kind: 1\n":    "4:11: checks.u.kind must be a non-empty string",
+		} {
+			_, err := Parse([]byte(prefix + kind + "    " + key + "\n"))
+			if err == nil || !strings.Contains(err.Error(), ".devflow.yaml:"+want) {
+				t.Errorf("%q %q: got %v, want %s", kind, key, err, want)
+			}
+		}
+	}
+}

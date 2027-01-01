@@ -20,6 +20,15 @@ var (
 
 var extensions = []string{"", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"}
 
+// compiled maps the extension that an import may name to those of the
+// TypeScript sources it then means, as Vite resolves it.
+var compiled = map[string][]string{
+	".js":  {".ts", ".tsx"},
+	".jsx": {".tsx"},
+	".mjs": {".mts"},
+	".cjs": {".cts"},
+}
+
 // Loaded returns the files that the Vite and Vitest configurations of dir name,
 // and those that these name in turn, relative to root with slashes. Vitest does
 // not follow them from the tests. args are the Vitest arguments, which may name
@@ -86,6 +95,10 @@ func resolve(base, name string) (string, bool) {
 	var candidates []string
 	for _, ext := range extensions {
 		candidates = append(candidates, path+ext)
+	}
+	ext := filepath.Ext(path)
+	for _, source := range compiled[ext] {
+		candidates = append(candidates, strings.TrimSuffix(path, ext)+source)
 	}
 	if strings.HasPrefix(name, ".") {
 		for _, ext := range extensions[1:] {

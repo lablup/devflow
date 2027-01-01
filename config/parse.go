@@ -231,6 +231,10 @@ func (p *parser) check(n *yaml.Node, what string) Check {
 		case "changed":
 			p.changed(value, field, kind, &check.Changed)
 		case "commands":
+			// Also without a valid kind, which is reported on its own.
+			if check.Commands == nil {
+				check.Commands = map[string][]string{}
+			}
 			p.commands(value, field, check.Commands)
 		case "vitest":
 			check.Vitest = p.vitest(value, field)

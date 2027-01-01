@@ -32,12 +32,18 @@ type NodeResult struct {
 // everyTest matches the names of files that may change any test.
 var everyTest = regexp.MustCompile(`^(` +
 	`pnpm-lock\.yaml|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|bun\.lockb?|` +
-	`package\.json|pnpm-workspace\.yaml|\.npmrc|\.pnpmfile\.c?js|` +
+	`package\.json|pnpm-workspace\.yaml|` +
 	`tsconfig.*\.json|` +
 	`(vite|vitest)(\.[\w-]+)*\.(config|workspace|projects)(\.[\w-]+)*\.([cm]?[jt]s|json)|` +
-	`\.nvmrc|\.node-version|\.tool-versions|` +
-	regexp.QuoteMeta(config.FileName) +
+	// Configurations that tools find by name.
+	`.+\.config\.[cm]?[jt]s|\..*` +
 	`)$`)
+
+// mocked reports whether the file is below a __mocks__ directory. Vitest uses
+// such a file in place of a module without an import that names it.
+func mocked(file string) bool {
+	return slices.Contains(strings.Split(path.Dir(file), "/"), "__mocks__")
+}
 
 // IsSource reports whether the file is JavaScript or TypeScript.
 func IsSource(file string) bool {
@@ -48,7 +54,7 @@ func IsSource(file string) bool {
 func SelectNode(changes []Change, pkg NodePackage, rules []config.FileRule) NodeResult {
 	var r NodeResult
 	for _, c := range changes {
-		if everyTest.MatchString(path.Base(c.Path)) {
+		if everyTest.MatchString(path.Base(c.Path)) || mocked(c.Path) {
 			r.All = append(r.All, c.Path)
 			continue
 		}

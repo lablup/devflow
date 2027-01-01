@@ -41,6 +41,16 @@ func TestSelectNode(t *testing.T) {
 		{Change{Path: "web/vitest.workspace.mjs"}, all("web/vitest.workspace.mjs")},
 		{Change{Path: ".nvmrc"}, all(".nvmrc")},
 		{Change{Path: ".devflow.yaml"}, all(".devflow.yaml")},
+		{Change{Path: "web/__mocks__/axios.ts"}, all("web/__mocks__/axios.ts")},
+		{Change{Path: "web/src/__mocks__/deep/api.ts"}, all("web/src/__mocks__/deep/api.ts")},
+		{Change{Path: "docs/__mocks__/a.ts"}, all("docs/__mocks__/a.ts")},
+		{Change{Path: "web/src/__mocks__.ts"}, related("web/src/__mocks__.ts")},
+		{Change{Path: "web/eslint.config.js"}, all("web/eslint.config.js")},
+		{Change{Path: "web/src/sub/babel.config.cjs"}, all("web/src/sub/babel.config.cjs")},
+		{Change{Path: "web/postcss.config.mts"}, all("web/postcss.config.mts")},
+		{Change{Path: "web/.babelrc.js"}, all("web/.babelrc.js")},
+		{Change{Path: "web/src/.prettierrc"}, all("web/src/.prettierrc")},
+		{Change{Path: "web/src/config.ts"}, related("web/src/config.ts")},
 	} {
 		if got := SelectNode([]Change{tc.change}, pkg, rules); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%+v: got %+v, want %+v", tc.change, got, tc.want)

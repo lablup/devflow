@@ -1,6 +1,6 @@
 # devflow
 
-Go 와 Node 저장소가 함께 쓰는 검사다.
+Shared checks for Go and Node repositories.
 
 The golangci-lint plugin that finds changes of global state in tests is described in [`lint/README.md`](lint/README.md).
 
@@ -8,7 +8,7 @@ The golangci-lint plugin that finds changes of global state in tests is describe
 
 The reusable workflow that Go repositories call is described in [`docs/go-workflow.md`](docs/go-workflow.md).
 
-Node 저장소가 호출하는 workflow 는 [`docs/node-workflow.md`](docs/node-workflow.md) 에 있다.
+The reusable workflow that Node repositories call is described in [`docs/node-workflow.md`](docs/node-workflow.md).
 
 ## Install
 
@@ -69,9 +69,9 @@ checks:
 | `checks.<name>.split.max_groups` | no | largest number of groups, an integer of 1 or more. Default `4` |
 | `checks.<name>.split.target_minutes` | no | run time a group aims at, in minutes, more than 0. Default `7` |
 
-### Node 검사
+### Node checks
 
-`kind: node` 는 `dir`, `changed.files` 와 아래 키만 쓴다. 다른 kind 의 키를 쓰면 에러다. `commands` 와 `vitest` 중 하나는 있어야 한다.
+A `kind: node` check takes `dir`, `changed.files` and the keys below. A key of the other kind is an error. It needs `commands` or `vitest`.
 
 ```yaml
 checks:
@@ -89,13 +89,13 @@ checks:
         - {match: ["docs/**"], run: none}
 ```
 
-| 키 | 필수 | 내용 |
+| Key | Required | Content |
 |---|---|---|
-| `dir` | 아니오 | 패키지 디렉터리. 기본 `.` |
-| `commands.<name>` | 아니오 | 명령(문자열 목록). shell 없이 `dir` 에서 실행한다. 이름은 검사 이름의 규칙을 따르고 `vitest` 는 쓸 수 없다 |
-| `vitest.args` | 아니오 | Vitest 에 더하는 인자 |
-| `vitest.shards` | 아니오 | 전체 실행의 묶음 수. 1 에서 256, 기본 `1`. 테스트 파일 수보다 크면 Vitest 가 실패한다 |
-| `changed.files` | 아니오 | Go 와 같은 형식이다. `run` 은 `all` 과 `none` 만 쓴다 |
+| `dir` | no | package directory. Default `.` |
+| `commands.<name>` | no | command (list of strings), run in `dir` without a shell. The name follows the rule of check names and cannot be `vitest` |
+| `vitest.args` | no | arguments added to Vitest |
+| `vitest.shards` | no | number of shards of a run of every test, 1 to 256. Default `1`. Vitest fails if it exceeds the number of test files |
+| `changed.files` | no | same format as for Go. `run` is `all` or `none` only |
 
 Unknown keys, duplicate keys and invalid types or values are all reported as `.devflow.yaml:line:column: message`. The location of a YAML syntax error is approximate.
 
@@ -115,7 +115,7 @@ devflow record --plan <file> --results <dir> --records <dir>
 - `plan`: puts targets with a record of the same hash that passed less than 7 days ago in `recorded` and splits the rest into groups ("Groups" below). `--all` ignores the pass records (`entries`) but still uses `timings`.
 - `--scope`: the default `all` is every target. `changed` needs `--base` and keeps the targets of "Changed scope". `--base` is for `changed` only.
 - `--input`: hashes a value the results depend on, such as a database image. It is written into the plan, so do not give secrets.
-- `run`: runs what the plan says (node: "Node 의 계획과 실행") without reading `.devflow.yaml`. The commit of the plan must be checked out. The `go test` output goes to stdout, followed by one line per target that is not recorded, with the reason. On failure it writes the result file, then exits 1. It adds `-count=1` and `-exec` to `go test`, and gives the tests a temporary directory of their own, removed afterwards.
+- `run`: runs what the plan says (node: "Node plans and runs") without reading `.devflow.yaml`. The commit of the plan must be checked out. The `go test` output goes to stdout, followed by one line per target that is not recorded, with the reason. On failure it writes the result file, then exits 1. It adds `-count=1` and `-exec` to `go test`, and gives the tests a temporary directory of their own, removed afterwards.
 - `build`: builds the `build` patterns of the plan with `go build`, without reading `.devflow.yaml`, and writes a result file. The commit of the plan must be checked out. A plan with an empty `build` is an error. Nothing that is built is kept (`-o` is the null device).
   Of `args` it uses the build flags before `-args` only (`-race`, `-msan`, `-asan`, `-tags`, `-mod`, `-trimpath`, `-gcflags`, `-ldflags`, `-cover` and so on), not test flags or `-n`. Test files are not compiled, and packages of test files only are skipped.
 - `gate`: passes only if every planned target has exactly one `pass` result and no result has an `error`. A plan with a non-empty `build` also needs exactly one passed build result; with an empty one, a build result fails. It reads every `*.json` below the results directory. A plan without groups and with an empty `build` passes without results.
@@ -144,33 +144,34 @@ A file that belongs to no package (`go.mod`, `go.sum`, nested modules, files out
 
 The selected targets are those of the changed packages, those the rules pick and those of `always`. Pass records and grouping then apply. Packages that depend on a changed package are not selected. `reason` gives the scope and the numbers selected, or, when every target runs, the first 3 files that caused it and how many more.
 
-## Node 의 계획과 실행
+## Node plans and runs
 
-- 대상은 명령마다 하나(대상 이름은 명령 이름), Vitest 는 shard 마다 하나(`vitest`, shard 가 여럿이면 `vitest:<i>/<n>`)다.
-- 묶음은 명령을 모은 것 하나와 shard 마다 하나이고, `1` 부터 번호를 붙인다.
-- 해시가 없고 통과 기록을 쓰지 않는다. `--records`, `--all` 은 영향이 없다.
-- `run` 은 계획만 읽는다. 명령은 종료 코드로 판정한다.
-- Vitest 는 `dir` 에서 위로 올라가며 찾은 `node_modules/.bin/vitest` 를 실행하고 `default` 와 `json` reporter 를 쓴다.
-- Vitest 대상은 아래 경우에 실패한다: 실패한 테스트나 읽지 못한 파일이 있는 경우, Vitest 가 실패로 끝난 경우(처리되지 않은 에러 포함), 보고 파일이 없는 경우, 전체 실행에서 테스트가 하나도 없는 경우.
+- Each command is a target with its name. Each Vitest shard is a target, `vitest`, or `vitest:<i>/<n>` with several shards.
+- The commands form one group and each shard another, numbered from `1`.
+- Targets have no hash and there are no pass records. `--records` and `--all` have no effect.
+- `run` reads the plan only. A command passes by its exit code.
+- Vitest is `node_modules/.bin/vitest`, looked up from `dir` upwards, run in `dir` with the `default` and `json` reporters.
+- A Vitest target fails on a failed test or a file that cannot be loaded, if Vitest exits with a failure (unhandled errors included), without a report, or if a run of every test finds no test.
 
-### Node 의 changed scope
+### Changed scope of Node checks
 
-명령은 늘 모두 실행한다. Vitest 는 바뀐 파일에 따라 정하고, 아래 순서로 먼저 맞는 항목을 따른다.
+Every command always runs. The Vitest tests depend on the changed files; the first matching item applies to a file.
 
-1. 모두 실행: lockfile, `package.json`, `pnpm-workspace.yaml`, `.npmrc`, `.pnpmfile.cjs`, `tsconfig*.json`, Vite 와 Vitest 설정, Node 버전 파일, `.devflow.yaml`.
-2. `changed.files` 의 첫 번째로 맞는 규칙: `all` 은 모두 실행, `none` 은 그 파일을 무시한다.
-3. 모두 실행: JS, TS 소스가 아닌 파일, 삭제되거나 이름이 바뀐 파일, symbolic link.
-4. 모두 실행: `dir` 밖의 파일과 `dir` 안의 다른 패키지(`package.json` 이 있는 하위 디렉터리)의 파일.
-5. 모두 실행: Vite, Vitest 설정이 문자열로 가리키는 파일과 그 파일이 다시 가리키는 파일.
-6. 나머지 소스는 `vitest related --run` 으로 관련 테스트만 실행한다(shard 없이 대상 하나). 관련 테스트가 없으면 통과다.
+1. Every test: lockfiles, `package.json`, `pnpm-workspace.yaml`, `tsconfig*.json`, Vite and Vitest configurations, `*.config.{js,ts,cjs,mjs,cts,mts}`, files whose name starts with `.` and files below a `__mocks__` directory, at any depth.
+2. The first matching rule of `changed.files`: `all` runs every test, `none` ignores the file.
+3. Every test: a file that is not a JS or TS source, a deleted or renamed file, a symbolic link.
+4. Every test: a file outside `dir`, or of another package inside it (a subdirectory with a `package.json`).
+5. Every test: a file that the Vite or Vitest configuration names in a string literal, and the files that such a file names in turn.
+6. Otherwise `vitest related --run` runs the related tests only (one target, no shards). Finding no related test is a pass.
 
-남은 소스가 없으면 Vitest 대상이 없다.
+Without such a source there is no Vitest target.
 
-Vitest 의 `related` 는 테스트 파일에서 시작해 정적 import 와 문자열로 적은 dynamic import 를 따라간다(`setupFiles` 포함). 아래는 따라가지 못하므로 `run: all` 규칙을 적는다.
+`vitest related` follows static imports and dynamic imports of a string literal from the test files, `setupFiles` included. It does not follow the following; write a `run: all` rule for them.
 
-- 변수가 든 dynamic import 로만 읽는 파일
-- 테스트가 `fs` 등으로 읽는 소스
-- 설정이 계산한 경로나 alias 로만 가리키는 파일
+- files read only by a dynamic import with a variable
+- sources that tests read with `fs` and the like
+- sources read only by an import with a query, such as `?raw` or `?worker`
+- files that the configuration names only by a computed path or an alias
 
 ## Groups
 
@@ -235,7 +236,7 @@ A file with an unknown field is an error.
 
 The plan and result formats are version `4`.
 
-계획의 `node` 는 `kind: node` 에만 있다. `args`, `build`, `record` 의 목록은 비어 있다.
+`node` is set for `kind: node` only; its `args`, `build` and `record` lists are empty.
 
 ```json
 "node": {
@@ -244,9 +245,9 @@ The plan and result formats are version `4`.
 }
 ```
 
-`vitest` 는 Vitest 를 쓰지 않는 검사에서 `null` 이다. `related` 는 저장소 루트 기준의 바뀐 소스이고, `[]` 는 모든 테스트다.
+`vitest` is `null` for a check without Vitest. `related` lists the changed sources relative to the repository root; `[]` means every test.
 
-결과의 Vitest 대상에는 `tests`(실행한 테스트 수)가 있다. `failed_tests`, `skipped_tests` 는 `<dir 기준 파일> > <테스트 이름>` 이고, 실패한 테스트 없이 실패한 파일은 파일 이름만 적는다.
+A Vitest target of a result has `tests`, the number of tests that ran. Its `failed_tests` and `skipped_tests` are `<file relative to dir> > <test name>`; a file that failed without a failed test is listed by its name alone.
 
 ### Plan
 
