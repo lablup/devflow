@@ -1,12 +1,14 @@
 # devflow
 
-Shared checks for Go repositories.
+Go 와 Node 저장소가 함께 쓰는 검사다.
 
 The golangci-lint plugin that finds changes of global state in tests is described in [`lint/README.md`](lint/README.md).
 
 `devflow plan` splits the targets of a check into groups, `devflow run` runs one group, and `devflow gate` compares the results with the plan. Targets with a pass record saved by `devflow record` are left out of the next plan. With the scope of changed files ("Changed scope"), `devflow build` builds every package.
 
 The reusable workflow that Go repositories call is described in [`docs/go-workflow.md`](docs/go-workflow.md).
+
+Node 저장소가 호출하는 workflow 는 [`docs/node-workflow.md`](docs/node-workflow.md) 에 있다.
 
 ## Install
 
@@ -52,7 +54,7 @@ checks:
 | `repo.merge_bases` | no | list of strings |
 | `repo.required_checks` | no | list of strings |
 | `checks.<name>` | no | a check. The name starts with a letter or digit and has up to 100 letters, digits, `.`, `_` or `-`. Names cannot differ only in case |
-| `checks.<name>.kind` | yes | `go` |
+| `checks.<name>.kind` | yes | `go` or `node` |
 | `checks.<name>.dir` | no | module directory. Default `.`, inside the repository |
 | `checks.<name>.packages` | no | `go list` patterns, each matching at least one package. Default `["./..."]` |
 | `checks.<name>.args` | no | arguments added to `go test` |
@@ -66,6 +68,34 @@ checks:
 | `checks.<name>.changed.files[].run` | yes | `all` (every target), `none` or a list of `go list` patterns, at least one, without `all` and `none` |
 | `checks.<name>.split.max_groups` | no | largest number of groups, an integer of 1 or more. Default `4` |
 | `checks.<name>.split.target_minutes` | no | run time a group aims at, in minutes, more than 0. Default `7` |
+
+### Node 검사
+
+`kind: node` 는 `dir`, `changed.files` 와 아래 키만 쓴다. 다른 kind 의 키를 쓰면 에러다. `commands` 와 `vitest` 중 하나는 있어야 한다.
+
+```yaml
+checks:
+  web:
+    kind: node
+    dir: react
+    commands:
+      lint: [pnpm, lint]
+      typecheck: [pnpm, typecheck]
+    vitest:
+      args: [--silent]
+      shards: 2
+    changed:
+      files:
+        - {match: ["docs/**"], run: none}
+```
+
+| 키 | 필수 | 내용 |
+|---|---|---|
+| `dir` | 아니오 | 패키지 디렉터리. 기본 `.` |
+| `commands.<name>` | 아니오 | 명령(문자열 목록). shell 없이 `dir` 에서 실행한다. 이름은 검사 이름의 규칙을 따르고 `vitest` 는 쓸 수 없다 |
+| `vitest.args` | 아니오 | Vitest 에 더하는 인자 |
+| `vitest.shards` | 아니오 | 전체 실행의 묶음 수. 1 에서 256, 기본 `1`. 테스트 파일 수보다 크면 Vitest 가 실패한다 |
+| `changed.files` | 아니오 | Go 와 같은 형식이다. `run` 은 `all` 과 `none` 만 쓴다 |
 
 Unknown keys, duplicate keys and invalid types or values are all reported as `.devflow.yaml:line:column: message`. The location of a YAML syntax error is approximate.
 
@@ -85,7 +115,7 @@ devflow record --plan <file> --results <dir> --records <dir>
 - `plan`: puts targets with a record of the same hash that passed less than 7 days ago in `recorded` and splits the rest into groups ("Groups" below). `--all` ignores the pass records (`entries`) but still uses `timings`.
 - `--scope`: the default `all` is every target. `changed` needs `--base` and keeps the targets of "Changed scope". `--base` is for `changed` only.
 - `--input`: hashes a value the results depend on, such as a database image. It is written into the plan, so do not give secrets.
-- `run`: runs what the plan says without reading `.devflow.yaml`. The commit of the plan must be checked out. The `go test` output goes to stdout, followed by one line per target that is not recorded, with the reason. On failure it writes the result file, then exits 1. It adds `-count=1` and `-exec` to `go test`, and gives the tests a temporary directory of their own, removed afterwards.
+- `run`: runs what the plan says (node: "Node 의 계획과 실행") without reading `.devflow.yaml`. The commit of the plan must be checked out. The `go test` output goes to stdout, followed by one line per target that is not recorded, with the reason. On failure it writes the result file, then exits 1. It adds `-count=1` and `-exec` to `go test`, and gives the tests a temporary directory of their own, removed afterwards.
 - `build`: builds the `build` patterns of the plan with `go build`, without reading `.devflow.yaml`, and writes a result file. The commit of the plan must be checked out. A plan with an empty `build` is an error. Nothing that is built is kept (`-o` is the null device).
   Of `args` it uses the build flags before `-args` only (`-race`, `-msan`, `-asan`, `-tags`, `-mod`, `-trimpath`, `-gcflags`, `-ldflags`, `-cover` and so on), not test flags or `-n`. Test files are not compiled, and packages of test files only are skipped.
 - `gate`: passes only if every planned target has exactly one `pass` result and no result has an `error`. A plan with a non-empty `build` also needs exactly one passed build result; with an empty one, a build result fails. It reads every `*.json` below the results directory. A plan without groups and with an empty `build` passes without results.
@@ -105,7 +135,7 @@ The changed files of `plan --scope changed --base <ref>` are the commit differen
 Files of a package:
 
 - the `.go` files directly in its directory, the files `go list` reports as its sources, its embedded files and the files below its `testdata`. A file of several packages belongs to all of them.
-- the files that symbolic links among these lead to, inside the repository, with everything below a linked directory. The package with the link is selected wherever the target is.
+- the files that symbolic links among these lead to, inside the repository, with everything below a linked directory. The package with the link is selected wherever the target is. A file that is only reached through a link also follows `changed.files`, and without a matching rule every target runs.
 - a deleted file also belongs to the packages it belonged to at the merge base. A removed target selects no target, only the build. If the packages of the merge base cannot be listed, every target runs.
 
 `go list` runs with the build flags of `args`.
@@ -113,6 +143,34 @@ Files of a package:
 A file that belongs to no package (`go.mod`, `go.sum`, nested modules, files outside the module and so on), or to a package that is not a target of the check, follows the first matching rule of `changed.files`. If one such file matches no rule, every target runs. It is an error if a `go list` pattern of a matching rule matches no package.
 
 The selected targets are those of the changed packages, those the rules pick and those of `always`. Pass records and grouping then apply. Packages that depend on a changed package are not selected. `reason` gives the scope and the numbers selected, or, when every target runs, the first 3 files that caused it and how many more.
+
+## Node 의 계획과 실행
+
+- 대상은 명령마다 하나(대상 이름은 명령 이름), Vitest 는 shard 마다 하나(`vitest`, shard 가 여럿이면 `vitest:<i>/<n>`)다.
+- 묶음은 명령을 모은 것 하나와 shard 마다 하나이고, `1` 부터 번호를 붙인다.
+- 해시가 없고 통과 기록을 쓰지 않는다. `--records`, `--all` 은 영향이 없다.
+- `run` 은 계획만 읽는다. 명령은 종료 코드로 판정한다.
+- Vitest 는 `dir` 에서 위로 올라가며 찾은 `node_modules/.bin/vitest` 를 실행하고 `default` 와 `json` reporter 를 쓴다.
+- Vitest 대상은 아래 경우에 실패한다: 실패한 테스트나 읽지 못한 파일이 있는 경우, Vitest 가 실패로 끝난 경우(처리되지 않은 에러 포함), 보고 파일이 없는 경우, 전체 실행에서 테스트가 하나도 없는 경우.
+
+### Node 의 changed scope
+
+명령은 늘 모두 실행한다. Vitest 는 바뀐 파일에 따라 정하고, 아래 순서로 먼저 맞는 항목을 따른다.
+
+1. 모두 실행: lockfile, `package.json`, `pnpm-workspace.yaml`, `.npmrc`, `.pnpmfile.cjs`, `tsconfig*.json`, Vite 와 Vitest 설정, Node 버전 파일, `.devflow.yaml`.
+2. `changed.files` 의 첫 번째로 맞는 규칙: `all` 은 모두 실행, `none` 은 그 파일을 무시한다.
+3. 모두 실행: JS, TS 소스가 아닌 파일, 삭제되거나 이름이 바뀐 파일, symbolic link.
+4. 모두 실행: `dir` 밖의 파일과 `dir` 안의 다른 패키지(`package.json` 이 있는 하위 디렉터리)의 파일.
+5. 모두 실행: Vite, Vitest 설정이 문자열로 가리키는 파일과 그 파일이 다시 가리키는 파일.
+6. 나머지 소스는 `vitest related --run` 으로 관련 테스트만 실행한다(shard 없이 대상 하나). 관련 테스트가 없으면 통과다.
+
+남은 소스가 없으면 Vitest 대상이 없다.
+
+Vitest 의 `related` 는 테스트 파일에서 시작해 정적 import 와 문자열로 적은 dynamic import 를 따라간다(`setupFiles` 포함). 아래는 따라가지 못하므로 `run: all` 규칙을 적는다.
+
+- 변수가 든 dynamic import 로만 읽는 파일
+- 테스트가 `fs` 등으로 읽는 소스
+- 설정이 계산한 경로나 alias 로만 가리키는 파일
 
 ## Groups
 
@@ -175,13 +233,26 @@ The test log does not list the following. For a package whose result depends on 
 
 A file with an unknown field is an error.
 
-The plan and result formats are version `3`: they have the `build` fields of `devflow build`.
+The plan and result formats are version `4`.
+
+계획의 `node` 는 `kind: node` 에만 있다. `args`, `build`, `record` 의 목록은 비어 있다.
+
+```json
+"node": {
+  "commands": {"lint": ["pnpm", "lint"]},
+  "vitest": {"args": [], "shards": 1, "related": ["react/src/a.ts"]}
+}
+```
+
+`vitest` 는 Vitest 를 쓰지 않는 검사에서 `null` 이다. `related` 는 저장소 루트 기준의 바뀐 소스이고, `[]` 는 모든 테스트다.
+
+결과의 Vitest 대상에는 `tests`(실행한 테스트 수)가 있다. `failed_tests`, `skipped_tests` 는 `<dir 기준 파일> > <테스트 이름>` 이고, 실패한 테스트 없이 실패한 파일은 파일 이름만 적는다.
 
 ### Plan
 
 ```json
 {
-  "version": 3,
+  "version": 4,
   "check": "unit",
   "commit": "<commit>",
   "reason": "1 targets selected, 1 skipped by pass records; 1 groups (estimated 0.00 min in total, target 7 min per group, at most 4 groups)",
@@ -211,7 +282,7 @@ The plan and result formats are version `3`: they have the `build` fields of `de
 
 ```json
 {
-  "version": 3,
+  "version": 4,
   "check": "unit",
   "commit": "<commit>",
   "group": "1",

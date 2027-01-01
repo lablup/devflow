@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lablup/devflow/config"
 	"github.com/lablup/devflow/internal/golang"
 	"github.com/lablup/devflow/internal/inputs"
 	"github.com/lablup/devflow/internal/jsonfile"
@@ -76,6 +77,14 @@ func planCommand(e env, args []string) error {
 	if err != nil {
 		return err
 	}
+	if repo.check.Kind == config.KindNode {
+		// Node targets have no hash, so the pass records do not apply.
+		p, err := nodePlan(repo, dir, *check, *base, given)
+		if err != nil {
+			return err
+		}
+		return e.writePlan(p, *out)
+	}
 	names, err := golang.List(dir, repo.check.Args, repo.check.Packages, e.stderr)
 	if err != nil {
 		return err
@@ -143,8 +152,12 @@ func planCommand(e env, args []string) error {
 		Groups:   groups,
 		Recorded: selection.Recorded,
 	}
-	if *out == "" {
+	return e.writePlan(p, *out)
+}
+
+func (e env) writePlan(p plan.Plan, out string) error {
+	if out == "" {
 		return jsonfile.Encode(e.stdout, p)
 	}
-	return jsonfile.Write(e.path(*out), p)
+	return jsonfile.Write(e.path(out), p)
 }

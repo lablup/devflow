@@ -1,0 +1,314 @@
+name: node
+
+# Runs one devflow check of a Node repository. Inputs and behaviour: docs/node-workflow.md.
+on:
+  workflow_call:
+    inputs:
+      check:
+        description: Check name in .devflow.yaml
+        type: string
+        required: true
+      prepare:
+        description: Command run after installing, before the targets
+        type: string
+        default: ""
+      fetch-depth:
+        description: Depth of the checkout, 0 for the full history
+        type: number
+        default: 1
+      env:
+        description: Lines of NAME=value, no secrets
+        type: string
+        default: ""
+      scope:
+        description: all, or changed to test only what a pull request changes
+        type: string
+        default: all
+      node-version-file:
+        description: File that names the Node version of the repository
+        type: string
+        default: .nvmrc
+      package-json-file:
+        description: package.json that names the pnpm version. pnpm installs in its directory
+        type: string
+        default: package.json
+      runs-on:
+        description: Runner label
+        type: string
+        default: ubuntu-latest
+      timeout-minutes:
+        description: Timeout of each job
+        type: number
+        default: 30
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    outputs:
+      groups: ${{ steps.plan.outputs.groups }}
+      default-branch: ${{ steps.branch.outputs.default }}
+      # Names the artifacts. "Re-run failed jobs" keeps this job and its value,
+      # "Re-run all jobs" leaves the artifacts of earlier attempts unused.
+      attempt: ${{ github.run_attempt }}
+    steps:
+      # devflow is built from the commit of this workflow. It is moved out of
+      # the workspace so that none of it is part of the caller's tree.
+      - &devflow-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .devflow-source
+          persist-credentials: false
+      - &devflow-move
+        run: mv "$GITHUB_WORKSPACE/.devflow-source" "$RUNNER_TEMP/devflow-source"
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ inputs.fetch-depth }}
+          persist-credentials: false
+      - &setup-go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ runner.temp }}/devflow-source/go.mod
+          cache: false
+      - &devflow-build
+        name: build devflow
+        run: |
+          GOTOOLCHAIN=auto go build -C "$RUNNER_TEMP/devflow-source" -trimpath \
+            -o "$RUNNER_TEMP/devflow/bin/devflow" ./cmd/devflow
+          echo "$RUNNER_TEMP/devflow/bin" >> "$GITHUB_PATH"
+      - &set-env
+        name: set env
+        if: inputs.env != ''
+        env:
+          LINES_OF_ENV: ${{ inputs.env }}
+        run: |
+          while IFS= read -r line; do
+            line="${line%$'\r'}"
+            if [ -z "$line" ]; then
+              continue
+            fi
+            if [[ ! "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+              echo "::error::each line of the env input must be NAME=value"
+              exit 1
+            fi
+            printf '%s\n' "$line" >> "$GITHUB_ENV"
+          done <<< "$LINES_OF_ENV"
+      - id: branch
+        name: find the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          default=false
+          if [[ "$GITHUB_EVENT_NAME" != pull_request* ]]; then
+            # Not every event payload names the default branch.
+            branch="${DEFAULT_BRANCH:-$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)}"
+            if [ "$GITHUB_REF" = "refs/heads/$branch" ]; then
+              default=true
+            fi
+          fi
+          echo "default=$default" >> "$GITHUB_OUTPUT"
+      - id: plan
+        name: plan
+        env:
+          CHECK: ${{ inputs.check }}
+          SCOPE: ${{ inputs.scope }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          TOKEN: ${{ github.token }}
+        run: |
+          if [ "$SCOPE" != all ] && [ "$SCOPE" != changed ]; then
+            echo "::error::the scope input must be all or changed"
+            exit 1
+          fi
+          fetch_commit() {
+            auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+            git -c "http.$GITHUB_SERVER_URL/.extraheader=AUTHORIZATION: basic $auth" \
+              fetch --no-tags --depth="$1" origin "$2"
+          }
+          plan="$RUNNER_TEMP/devflow/plan.json"
+          args=(--check "$CHECK" --out "$plan")
+          if [ -n "$BASE_SHA" ]; then
+            if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+              fetch_commit 1 "$BASE_SHA"
+            fi
+            args+=(--config-ref "$BASE_SHA")
+            if [ "$SCOPE" = changed ]; then
+              # The checkout is the merge commit of the pull request: its first
+              # parent is the base. A shallow clone still lists both parents.
+              parents="$(git cat-file commit HEAD | awk '/^$/ { exit } /^parent / { n++ } END { print n + 0 }')"
+              if [ "$parents" != 2 ]; then
+                echo "::error::scope changed needs the merge commit of the pull request, but HEAD is not one"
+                exit 1
+              fi
+              if ! git cat-file -e 'HEAD^1^{commit}' 2>/dev/null; then
+                fetch_commit 2 "$(git rev-parse HEAD)"
+              fi
+              args+=(--scope changed --base 'HEAD^1')
+            fi
+          fi
+          devflow plan "${args[@]}"
+          if [ "$(jq -r .kind "$plan")" != node ]; then
+            echo "::error::the check is not of kind node"
+            exit 1
+          fi
+          jq -r .reason "$plan"
+          groups="$(jq -c '[.groups[].name]' "$plan")"
+          echo "groups=$groups" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: devflow-plan=${{ inputs.check }}=${{ github.run_attempt }}
+          path: ${{ runner.temp }}/devflow/plan.json
+          if-no-files-found: error
+          overwrite: true
+
+  run:
+    name: run ${{ matrix.group }}
+    needs: plan
+    if: needs.plan.outputs.groups != '[]'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.plan.outputs.groups) }}
+    steps:
+      - *devflow-checkout
+      - *devflow-move
+      - *checkout
+      - *setup-go
+      - *devflow-build
+      - *set-env
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ${{ inputs.package-json-file }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ${{ inputs.node-version-file }}
+          package-manager-cache: false
+      - id: pnpm
+        name: find the pnpm store
+        env:
+          PACKAGE_JSON_FILE: ${{ inputs.package-json-file }}
+        run: |
+          dir="$(dirname "$PACKAGE_JSON_FILE")"
+          store="$(cd "$dir" && pnpm store path --silent)"
+          printf 'dir=%s\nstore=%s\n' "$dir" "$store" >> "$GITHUB_OUTPUT"
+      - id: store
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm.outputs.store }}
+          key: devflow-pnpm:${{ runner.os }}-${{ runner.arch }}:${{ hashFiles('**/pnpm-lock.yaml') }}
+          restore-keys: "devflow-pnpm:${{ runner.os }}-${{ runner.arch }}:"
+      - name: install
+        working-directory: ${{ steps.pnpm.outputs.dir }}
+        run: pnpm install --frozen-lockfile
+      # Only the default branch saves, and before any code of the check runs.
+      - if: needs.plan.outputs.default-branch == 'true' && steps.store.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm.outputs.store }}
+          key: ${{ steps.store.outputs.cache-primary-key }}
+      - name: prepare
+        if: inputs.prepare != ''
+        env:
+          PREPARE: ${{ inputs.prepare }}
+        run: bash -eo pipefail -c "$PREPARE"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: devflow-plan=${{ inputs.check }}=${{ needs.plan.outputs.attempt }}
+          path: ${{ runner.temp }}/devflow
+      - name: test
+        env:
+          DEVFLOW_PLAN: ${{ runner.temp }}/devflow/plan.json
+          DEVFLOW_GROUP: ${{ matrix.group }}
+          DEVFLOW_RESULT: ${{ runner.temp }}/devflow/results/${{ matrix.group }}.json
+        run: |
+          mkdir -p "$(dirname "$DEVFLOW_RESULT")"
+          devflow run --plan "$DEVFLOW_PLAN" --group "$DEVFLOW_GROUP" --out "$DEVFLOW_RESULT"
+      # The artifact is replaced even without a result, so that a re-run does
+      # not leave the result of an earlier attempt behind.
+      - name: mark a missing result
+        if: always()
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          results="$RUNNER_TEMP/devflow/results"
+          mkdir -p "$results"
+          if [ ! -f "$results/$GROUP.json" ]; then
+            echo "no result" > "$results/$GROUP.missing"
+          fi
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: devflow-result=${{ inputs.check }}=${{ needs.plan.outputs.attempt }}=${{ matrix.group }}
+          path: ${{ runner.temp }}/devflow/results
+          overwrite: true
+
+  gate:
+    name: gate
+    needs: [plan, run]
+    if: always()
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      - *devflow-checkout
+      - *devflow-move
+      - *checkout
+      - *setup-go
+      - *devflow-build
+      # A failed plan job may leave no plan: the gate step reports that.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: devflow-plan=${{ inputs.check }}=${{ needs.plan.outputs.attempt }}
+          path: ${{ runner.temp }}/devflow
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: devflow-result=${{ inputs.check }}=${{ needs.plan.outputs.attempt }}=*
+          path: ${{ runner.temp }}/devflow/results
+      - name: gate
+        run: |
+          plan="$RUNNER_TEMP/devflow/plan.json"
+          if [ ! -f "$plan" ]; then
+            echo "gate failed: there is no plan" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          output="$RUNNER_TEMP/devflow/gate.txt"
+          status=0
+          devflow gate --plan "$plan" --results "$RUNNER_TEMP/devflow/results" > "$output" 2>&1 || status=$?
+          cat "$output"
+          {
+            echo '````'
+            cat "$output"
+            echo '````'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: check the earlier jobs
+        if: always()
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          RUN_RESULT: ${{ needs.run.result }}
+        run: |
+          failed=0
+          for job in "plan=$PLAN_RESULT" "run=$RUN_RESULT"; do
+            case "${job#*=}" in
+              success | skipped) ;;
+              *)
+                echo "gate failed: job ${job%=*} ended with ${job#*=}" | tee -a "$GITHUB_STEP_SUMMARY"
+                failed=1
+                ;;
+            esac
+          done
+          exit "$failed"
+

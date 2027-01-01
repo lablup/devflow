@@ -92,11 +92,11 @@ func TestParseErrors(t *testing.T) {
 		{"empty", "", []string{"1:1: file is empty"}},
 		{"syntax", "version: 1\n\tx\n", []string{".devflow.yaml:"}},
 		{"no version", "repo: {}\n", []string{"1:1: version is required"}},
-		{"several", "version: 2\nextra: 1\nchecks:\n  a/b:\n    kind: node\n    dir: ../x\n", []string{
+		{"several", "version: 2\nextra: 1\nchecks:\n  a/b:\n    kind: rust\n    dir: ../x\n", []string{
 			"1:10: version must be 1",
 			`2:1: configuration: unknown key "extra"`,
 			`4:3: invalid check name "a/b"`,
-			`5:11: checks.a/b.kind: unsupported kind "node"`,
+			`5:11: checks.a/b.kind: unsupported kind "rust"`,
 			"6:10: checks.a/b.dir must be a relative directory",
 		}},
 		{"duplicate", "version: 1\nversion: 1\n", []string{`2:1: configuration: duplicate key "version"`}},
@@ -170,6 +170,48 @@ func TestParseChangedErrors(t *testing.T) {
 		_, err := Parse([]byte("version: 1\nchecks:\n  u:\n    kind: go\n\n    changed: " + in + "\n"))
 		if err == nil || !strings.Contains(err.Error(), want) || !strings.HasPrefix(err.Error(), ".devflow.yaml:6:") {
 			t.Errorf("%s: got %v, want %q", in, err, want)
+		}
+	}
+}
+
+func TestParseNode(t *testing.T) {
+	got, err := Parse([]byte("version: 1\nchecks:\n  u:\n    commands: {lint: [pnpm, lint]}\n    kind: node\n    dir: web\n" +
+		"    vitest: {args: [--silent], shards: 3}\n    changed:\n      files: [{match: ['docs/**'], run: none}]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Check{
+		Kind: KindNode, Dir: "web",
+		Commands: map[string][]string{"lint": {"pnpm", "lint"}},
+		Vitest:   &Vitest{Args: []string{"--silent"}, Shards: 3},
+		Changed:  Changed{Files: []FileRule{{Match: []string{"docs/**"}, Packages: []string{}}}},
+	}
+	if check := got.Checks["u"]; !reflect.DeepEqual(check, want) {
+		t.Fatalf("got %+v", check)
+	}
+	got, err = Parse([]byte("version: 1\nchecks:\n  u: {kind: node, vitest: {}}\n"))
+	if err != nil || got.Checks["u"].Vitest.Shards != 1 {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+}
+
+func TestParseNodeErrors(t *testing.T) {
+	const prefix = "version: 1\nchecks:\n  u:\n"
+	for in, want := range map[string]string{
+		"    kind: node\n":                                                                        "checks.u needs commands or vitest",
+		"    kind: node\n    commands: {}\n":                                                      "checks.u needs commands or vitest",
+		"    kind: node\n    vitest: {}\n    packages: [./a]\n":                                   "6:5: checks.u.packages is not a key of kind node",
+		"    kind: go\n    vitest: {}\n":                                                          "5:5: checks.u.vitest is not a key of kind go",
+		"    commands: {a: [a]}\n    kind: go\n":                                                  "4:5: checks.u.commands is not a key of kind go",
+		"    kind: node\n    commands: {vitest: [a]}\n":                                           `invalid command name "vitest"`,
+		"    kind: node\n    commands: {a: []}\n":                                                 "checks.u.commands.a must not be empty",
+		"    kind: node\n    commands: {a: b}\n":                                                  "checks.u.commands.a must be a list",
+		"    kind: node\n    vitest: {shards: 0}\n":                                               "checks.u.vitest.shards must be an integer from 1",
+		"    kind: node\n    vitest: {workers: 1}\n":                                              `unknown key "workers"`,
+		"    kind: node\n    vitest: {}\n    changed:\n      files: [{match: [a], run: [./a]}]\n": `run must be "all" or "none" for kind node`,
+	} {
+		if _, err := Parse([]byte(prefix + in)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: got %v, want %s", in, err, want)
 		}
 	}
 }

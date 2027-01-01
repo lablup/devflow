@@ -16,12 +16,15 @@ Check tooling shared by repositories. Usage and formats are in `README.md`.
 | `internal/record/` | pass record format |
 | `internal/inputs/` | target hashes, test log checks |
 | `internal/golang/` | `go list`, `go test -json`, `go build` |
+| `internal/node/` | node 검사의 명령, Vitest 실행, 설정이 가리키는 파일 |
 | `internal/gitrepo/` | git reads |
 | `internal/jsonfile/` | JSON file reads and writes |
 | `lint/` | golangci-lint module plugin `devflow` and its analyzers. Public packages imported by other repositories. Rules and how to add one: `lint/README.md` |
 | `testdata/example/` | example module of the end-to-end tests |
 | `.github/workflows/go.yml` | reusable workflow that Go repositories call: `docs/go-workflow.md` |
 | `.github/workflows/example.yml`, `.devflow.yaml` | run `go.yml` on the example module |
+| `.github/workflows/node.yml` | Node 저장소가 호출하는 재사용 workflow: `docs/node-workflow.md` |
+| `testdata/example-react/`, `.github/workflows/example-node.yml` | `node.yml` 의 예제 패키지와 실행. Go 테스트는 Node 없이 돈다 |
 | `docs/` | usage documents |
 
 ## Rules
@@ -32,6 +35,7 @@ Check tooling shared by repositories. Usage and formats are in `README.md`.
 - A change to the public API of `config`, a JSON format or an exit code updates `README.md`. An incompatible format change raises `version`.
 - Empty lists in JSON are `[]`, not `null`.
 - `run` and `build` take their settings from the plan only.
+- `go test` 는 네트워크와 Node 없이 돌아야 한다. Vitest 는 가짜 실행 파일로 시험한다.
 - A change whose effect is unknown runs every target.
 - The same input gives the same plan, without empty groups. "Groups" in `README.md` describes the calculation.
 - `gate` does not pass a target it could not verify.

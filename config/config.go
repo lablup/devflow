@@ -9,8 +9,11 @@ const FileName = ".devflow.yaml"
 // Version is the supported configuration version.
 const Version = 1
 
-// KindGo is the check kind that runs Go tests.
-const KindGo = "go"
+// Check kinds.
+const (
+	KindGo   = "go"
+	KindNode = "node"
+)
 
 // Config is the content of .devflow.yaml.
 type Config struct {
@@ -26,9 +29,12 @@ type Repo struct {
 }
 
 // Check is one verification of the repository.
+//
+// Packages, Args, Always, Record and Split are for the go kind only, Commands
+// and Vitest for the node kind only.
 type Check struct {
 	Kind string
-	// Dir is the module directory, relative to the repository root.
+	// Dir is the module or package directory, relative to the repository root.
 	Dir      string
 	Packages []string
 	// Args are added to `go test`.
@@ -42,6 +48,18 @@ type Check struct {
 	Split Split
 	// Changed is how the scope of changed files selects targets.
 	Changed Changed
+	// Commands maps a name to a command that runs in Dir.
+	Commands map[string][]string
+	// Vitest is nil for a check that runs no Vitest tests.
+	Vitest *Vitest
+}
+
+// Vitest is how the Vitest tests of a check run.
+type Vitest struct {
+	// Args are added to the Vitest command.
+	Args []string
+	// Shards is the number of shards of a run of every test, at least 1.
+	Shards int
 }
 
 // Changed holds the settings of the `changed` scope.
@@ -88,6 +106,12 @@ type Record struct {
 	// in a recorded pass.
 	AllowSkips []string
 }
+
+// VitestTarget is the target name of the Vitest tests, which no command may have.
+const VitestTarget = "vitest"
+
+// maxShards is the most jobs one GitHub matrix holds.
+const maxShards = 256
 
 var checkName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
 

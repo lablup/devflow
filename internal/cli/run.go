@@ -41,6 +41,9 @@ func runCommand(e env, args []string) error {
 	if err != nil {
 		return err
 	}
+	if p.Node != nil {
+		return e.runNode(p, group, repo.root, dir, e.path(*out))
+	}
 	names := make([]string, len(group.Targets))
 	for i, t := range group.Targets {
 		names[i] = t.Name

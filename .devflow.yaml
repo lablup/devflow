@@ -9,3 +9,11 @@ checks:
     record:
       # A skip that is not listed keeps the package out of the records.
       allow_skips: [example.com/example/calc.TestSkipped]
+  example-react:
+    kind: node
+    dir: testdata/example-react
+    commands:
+      lint: [pnpm, lint]
+      typecheck: [pnpm, typecheck]
+    vitest:
+      shards: 2

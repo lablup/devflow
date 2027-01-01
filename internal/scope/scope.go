@@ -59,11 +59,14 @@ func Select(changes []Change, head, base Commit, rules []config.FileRule) Result
 	headOwners, baseOwners := owners(head.Packages), owners(base.Packages)
 	var r Result
 	for _, c := range changes {
-		dirs := headOwners(c.Path)
+		dirs, linked := headOwners(c.Path)
 		if c.Deleted {
-			dirs = append(dirs, baseOwners(c.Path)...)
+			d, l := baseOwners(c.Path)
+			dirs, linked = append(dirs, d...), append(linked, l...)
 		}
+		// A file that a package only links to also follows the rules.
 		byRule := len(dirs) == 0
+		dirs = append(dirs, linked...)
 		for _, dir := range dirs {
 			names, targets := headDirs[dir], head.Targets
 			// A target that is no longer a package selects nothing: the build
@@ -83,9 +86,7 @@ func Select(changes []Change, head, base Commit, rules []config.FileRule) Result
 		if !byRule {
 			continue
 		}
-		i := slices.IndexFunc(rules, func(rule config.FileRule) bool {
-			return slices.ContainsFunc(rule.Match, func(glob string) bool { return Match(glob, c.Path) })
-		})
+		i := rule(rules, c.Path)
 		switch {
 		case i < 0:
 			r.Unmatched = append(r.Unmatched, c.Path)
@@ -102,10 +103,18 @@ func Select(changes []Change, head, base Commit, rules []config.FileRule) Result
 	return r
 }
 
+// rule returns the index of the first rule matching the file, or -1.
+func rule(rules []config.FileRule, file string) int {
+	return slices.IndexFunc(rules, func(r config.FileRule) bool {
+		return slices.ContainsFunc(r.Match, func(glob string) bool { return Match(glob, file) })
+	})
+}
+
 // owners returns a function giving the directories of the packages that a file
-// belongs to: a .go file of the directory, a file that `go list` reports, a file
-// below testdata or a file that a symbolic link of the package leads to.
-func owners(packages []Package) func(file string) []string {
+// belongs to: a .go file of the directory, a file that `go list` reports or a
+// file below testdata. linked are the packages with a symbolic link that leads to
+// the file.
+func owners(packages []Package) func(file string) (own, linked []string) {
 	dirs, files := map[string]bool{}, map[string][]string{}
 	for _, p := range packages {
 		dirs[p.Dir] = true
@@ -113,13 +122,13 @@ func owners(packages []Package) func(file string) []string {
 			files[f] = append(files[f], p.Dir)
 		}
 	}
-	return func(file string) []string {
-		out := slices.Clone(files[file])
+	return func(file string) (out, linked []string) {
+		out = slices.Clone(files[file])
 		for _, p := range packages {
 			if slices.ContainsFunc(p.Linked, func(to string) bool {
 				return to == "." || file == to || strings.HasPrefix(file, to+"/")
 			}) {
-				out = append(out, p.Dir)
+				linked = append(linked, p.Dir)
 			}
 		}
 		if dir := path.Dir(file); dirs[dir] && strings.HasSuffix(file, ".go") {
@@ -130,7 +139,7 @@ func owners(packages []Package) func(file string) []string {
 				out = append(out, parent)
 			}
 		}
-		return out
+		return out, linked
 	}
 }
 
