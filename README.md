@@ -6,6 +6,8 @@ The golangci-lint plugin that finds changes of global state in tests is describe
 
 `devflow plan` splits the targets of a check into groups, `devflow run` runs one group, and `devflow gate` compares the results with the plan. Targets with a pass record saved by `devflow record` are left out of the next plan.
 
+Go 저장소가 호출하는 재사용 workflow 는 [`docs/go-workflow.md`](docs/go-workflow.md) 에 설명합니다.
+
 ## Install
 
 ```sh

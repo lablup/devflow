@@ -1,0 +1,11 @@
+version: 1
+repo:
+  merge_bases: [main]
+  required_checks: [ci]
+checks:
+  example:
+    kind: go
+    dir: testdata/example
+    record:
+      # A skip that is not listed keeps the package out of the records.
+      allow_skips: [example.com/example/calc.TestSkipped]

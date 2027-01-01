@@ -63,7 +63,7 @@ Only type information is used, and neither aliases nor called functions are foll
 
 - writes to a package variable through a pointer, map or slice held in a local variable
 - `SetOutput`, `SetFlags`, `SetPrefix` on `log.Default()` held in a local variable
-- method calls that change a package variable (`cache.Store(...)`), and function calls that change a package variable or its address (`copy`, `json.Unmarshal`)
+- method calls that change a package variable (`cache.Store(...)`), and function calls that take a package variable or its address and change it (`copy`, `json.Unmarshal`)
 - functions passed as values without being called (`t.Cleanup(os.Clearenv)`)
 
 ## `forbid`

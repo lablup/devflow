@@ -1,0 +1,27 @@
+name: example
+
+# Calls go.yml with the example module. It runs only when the workflow or the
+# configuration changes, to save runner minutes.
+on:
+  pull_request:
+    paths: &paths
+      - .github/workflows/go.yml
+      - .github/workflows/example.yml
+      - .devflow.yaml
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: example-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  example:
+    uses: ./.github/workflows/go.yml
+    with:
+      check: example
+      timeout-minutes: 10

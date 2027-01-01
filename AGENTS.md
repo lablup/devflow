@@ -19,6 +19,9 @@ Check tooling shared by repositories. Usage and formats are in `README.md`.
 | `internal/jsonfile/` | JSON file reads and writes |
 | `lint/` | golangci-lint module plugin `devflow` and its analyzers. Public packages imported by other repositories. Rules and how to add one: `lint/README.md` |
 | `testdata/example/` | example module of the end-to-end tests |
+| `.github/workflows/go.yml` | Go 저장소가 호출하는 재사용 workflow. `docs/go-workflow.md` |
+| `.github/workflows/example.yml`, `.devflow.yaml` | `go.yml` 을 예제 모듈로 확인 |
+| `docs/` | 사용 문서 |
 
 ## Rules
 
