@@ -104,6 +104,25 @@ func TestSplitKeepsTargets(t *testing.T) {
 	}
 }
 
+// A timing out of range does not distort the estimates or the number of groups.
+func TestUnusableTimings(t *testing.T) {
+	for name, bad := range map[string]float64{"negative": -5000, "huge": 1e308} {
+		t.Run(name, func(t *testing.T) {
+			in := targets(0, 0, 0)
+			// z is not selected and does not count either.
+			Estimate(in, map[string]float64{"a": bad, "b": 600, "c": 300, "z": bad})
+			got := []float64{in[0].EstimateSeconds, in[1].EstimateSeconds, in[2].EstimateSeconds}
+			if want := []float64{450, 600, 300}; !slices.Equal(got, want) {
+				t.Fatalf("got %v, want %v", got, want)
+			}
+			// 1350 seconds at 420 per group are 4 groups, limited by the 3 targets.
+			if groups, why := Split(in, defaults); len(groups) != 3 {
+				t.Fatalf("got %q (%s)", names(groups), why)
+			}
+		})
+	}
+}
+
 func TestEstimate(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -115,6 +134,8 @@ func TestEstimate(t *testing.T) {
 		{"median of the selected, even", map[string]float64{"a": 10, "b": 30, "z": 900}, []float64{10, 30, 20}},
 		{"median of all timings", map[string]float64{"x": 1, "y": 7, "z": 100}, []float64{7, 7, 7}},
 		{"no timings", nil, []float64{0, 0, 0}},
+		{"one day counts", map[string]float64{"a": 86400, "b": 0, "c": 86401}, []float64{86400, 0, 43200}},
+		{"no usable timings", map[string]float64{"a": -1, "z": 1e308}, []float64{0, 0, 0}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := targets(-1, -1, -1)

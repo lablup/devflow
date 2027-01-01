@@ -10,25 +10,36 @@ import (
 	"github.com/lablup/devflow/config"
 )
 
+// maxTiming is the longest timing, in seconds, that counts: one day.
+const maxTiming = 24 * 60 * 60
+
+// usable reports whether a recorded timing counts. Others are treated as missing
+// and not as an error: timings only group the targets and never decide a pass.
+func usable(seconds float64) bool {
+	return seconds >= 0 && seconds <= maxTiming
+}
+
 // Estimate sets the expected run time of each target from timings, seconds per
-// target name. A target without a timing gets the median of the targets that
+// target name. A target without a usable timing gets the median of the targets that
 // have one, or of all timings if none has.
 func Estimate(targets []Target, timings map[string]float64) {
 	var known []float64
 	for _, t := range targets {
-		if s, ok := timings[t.Name]; ok {
+		if s, ok := timings[t.Name]; ok && usable(s) {
 			known = append(known, s)
 		}
 	}
 	if len(known) == 0 {
 		for _, s := range timings {
-			known = append(known, s)
+			if usable(s) {
+				known = append(known, s)
+			}
 		}
 	}
 	fallback := median(known)
 	for i := range targets {
 		s, ok := timings[targets[i].Name]
-		if !ok {
+		if !ok || !usable(s) {
 			s = fallback
 		}
 		targets[i].EstimateSeconds = s
