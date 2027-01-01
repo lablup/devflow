@@ -3,6 +3,17 @@ repo:
   merge_bases: [main]
   required_checks: [ci]
 checks:
+  vet:
+    kind: command
+    default: true
+    command: [go, vet]
+    files: ["**/*.go"]
+    exclude: ["**/testdata/**"]
+    pass: packages
+  test:
+    kind: go
+    default: true
+    scope: tests
   example:
     kind: go
     dir: testdata/example
