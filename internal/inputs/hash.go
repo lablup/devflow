@@ -49,6 +49,8 @@ type Set struct {
 	Targets map[string]*Target
 
 	env []string // names that tests may read
+	// outside are the names of the paths of `record.outside`.
+	outside map[string]string
 	// toolchain are directories whose content does not need to be hashed.
 	toolchain []string
 }
@@ -76,6 +78,9 @@ func Compute(r Request, stderr io.Writer) (*Set, error) {
 		return nil, err
 	}
 	h := &hasher{root: root, cache: map[string]fileSum{}}
+	if h.outside, err = outsidePaths(root, r.Record.Outside); err != nil {
+		return nil, err
+	}
 	common, err := h.common(r, env)
 	if err != nil {
 		return nil, err
@@ -87,6 +92,7 @@ func Compute(r Request, stderr io.Writer) (*Set, error) {
 		Targets:   map[string]*Target{},
 		env:       slices.Concat(r.Record.Env, []string{"TMPDIR", "GOTMPDIR", "PWD", "GODEBUG"}),
 		toolchain: resolveAll(env["GOROOT"], env["GOMODCACHE"]),
+		outside:   h.outside.names,
 	}
 	modcache := resolve(env["GOMODCACHE"])
 	for _, name := range r.Targets {
@@ -96,6 +102,9 @@ func Compute(r Request, stderr io.Writer) (*Set, error) {
 		}
 		if flags.unknown != "" {
 			t.Hash, t.Unknown = "", flags.unknown+" may read files that are not hashed"
+		}
+		if h.outside.unknown != "" {
+			t.Hash, t.Unknown = "", h.outside.unknown
 		}
 		set.Targets[name] = t
 	}
@@ -131,9 +140,10 @@ type fileSum struct {
 }
 
 type hasher struct {
-	root  string
-	cache map[string]fileSum
-	extra []string // files of `record.files`
+	root    string
+	cache   map[string]fileSum
+	extra   []string // files of `record.files`
+	outside outside
 }
 
 // errUnknown marks an input that cannot be hashed.
@@ -165,19 +175,27 @@ func (h *hasher) file(path string) (fileSum, error) {
 	case err != nil || !info.Mode().IsRegular():
 		return s, unknown
 	default:
-		f, err := os.Open(path)
-		if err != nil {
+		if s.sum, err = contentSum(path, info); err != nil {
 			return s, unknown
 		}
-		defer f.Close()
-		d := sha256.New()
-		if _, err := io.Copy(d, f); err != nil {
-			return s, unknown
-		}
-		s.sum = fmt.Sprintf("%x %o", d.Sum(nil), info.Mode().Perm()&0o111)
 	}
 	h.cache[path] = s
 	return s, nil
+}
+
+// contentSum is the digest of the content and the executable bits of a regular
+// file.
+func contentSum(path string, info fs.FileInfo) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	d := sha256.New()
+	if _, err := io.Copy(d, f); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x %o", d.Sum(nil), info.Mode().Perm()&0o111), nil
 }
 
 // common hashes the inputs shared by every target.
@@ -214,6 +232,10 @@ func (h *hasher) common(r Request, env map[string]string) (string, error) {
 			return "", fmt.Errorf("tool %q: %w", name, err)
 		}
 		d.add("tool", name, string(out))
+	}
+	// Nothing is added without paths.
+	for i, written := range r.Record.Outside {
+		d.add("outside", written, h.outside.states[i].state, h.outside.states[i].target)
 	}
 	return d.sum(), nil
 }

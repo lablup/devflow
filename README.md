@@ -53,6 +53,7 @@ checks:
     record:
       env: [DATABASE_URL]
       files: [schema/*.sql]
+      outside: [~/.pgpass, /var/run/postgresql, /tmp]
       tools:
         node: [node, --version]
       allow_skips: [example.com/example/calc.TestSkipped]
@@ -83,6 +84,7 @@ checks:
 | `checks.<name>.record.files` | no | globs of files relative to the repository root; `*` stays within one directory. The paths and content are hashed. A glob matching no regular file is an error |
 | `checks.<name>.record.tools` | no | for each tool name, the command (list of strings) that prints its version. It runs at the repository root and its output is hashed. A failing command is an error |
 | `checks.<name>.record.allow_skips` | no | tests that may be skipped in a recorded pass, as `<import path>.<test name>`; a subtest is `TestA/sub` |
+| `checks.<name>.record.outside` | no | paths outside the repository that tests may read: absolute, or `~` or starting with `~/`, without `..`. Taken literally, not as globs ("Paths outside the repository") |
 | `checks.<name>.changed.files` | no | rules for changed files that belong to no target. The first rule that matches a file applies |
 | `checks.<name>.changed.files[].match` | yes | globs relative to the repository root, at least one. `**` is a whole path element standing for any number of directories, at the end for everything below. Other elements use the `path.Match` syntax |
 | `checks.<name>.changed.files[].run` | yes | `all` (every target), `none` or a list of `go list` patterns, at least one, without `all` and `none` |
@@ -283,7 +285,7 @@ A record file of another format version is read as empty, with a notice on stder
 
 ### Hash
 
-The sha256, per target, of the following. Modification times and absolute paths are left out.
+The sha256, per target, of the following. Modification times and absolute paths are left out, except for `record.outside`: its paths as written and where their links lead outside the home directory.
 
 - relative paths and content of the sources, tests, embedded files and the whole `testdata` of the package
 - sources and embedded files of dependencies, including those of tests, that are in the module or replaced by a local path
@@ -291,6 +293,7 @@ The sha256, per target, of the following. Modification times and absolute paths 
 - `go.mod`, `go.sum`, `go.work`, `go.work.sum`, `vendor/modules.txt`, `default.pgo`
 - devflow version (the digest of the executable for an unknown or modified build), Go version, the `go env` values that affect a build, `GODEBUG`
 - `args`, the values of the `record` variables, files, tool outputs, `allow_skips` and `--input` values
+- each path of `record.outside` as written, its state and where its links lead ("Paths outside the repository")
 
 ### Targets not recorded
 
@@ -303,7 +306,35 @@ A target whose inputs cannot all be known is not recorded.
 - targets with a skipped test that is not in `allow_skips`
 - targets without a test log: `-exec` in `args` or `GOFLAGS`, `-c`, another OS or architecture, Windows, a `TestMain` that does not call `m.Run`
 - targets that read an environment variable not in `record.env`, other than `TMPDIR`, `GOTMPDIR`, `PWD` and `GODEBUG`
-- targets that read a path outside the hashed files, their own `testdata`, GOROOT, the module cache and the temporary directory of the run. Listing a directory and looking for a missing file count as reads
+- targets that read a path outside the hashed files, their own `testdata`, GOROOT, the module cache, the temporary directory of the run and the paths of `record.outside`. Listing a directory and looking for a missing file count as reads
+- every target of a check with a path in `record.outside` that cannot be read, is a link that leads nowhere or goes through one, or is neither a regular file nor a directory (a socket, a device)
+
+### Paths outside the repository
+
+`record.outside` lists paths outside the repository that tests may read in a recorded pass. The paths that pgx reads, for example:
+
+```yaml
+record:
+  env: [HOME, PGHOST]
+  outside:
+    - ~/.pgpass
+    - ~/.postgresql/postgresql.crt
+    - ~/.postgresql/postgresql.key
+    - ~/.postgresql/root.crt
+    - /var/run/postgresql
+    - /private/tmp
+    - /tmp
+```
+
+- The hash takes each path without expanding `~`, and its state: the content and executable bits of a regular file, that it is a directory, or that it does not exist. A changed state runs the targets again.
+- If the path or a directory on the way is a link, the hash also takes where it leads, written with `~` below the home directory.
+- `~` is the home directory (`HOME`) of the user running `plan` and `run`. If it is unknown, a check with a `~` path is an error.
+- Only the exact path is allowed, by its written name and by the one with links resolved (`/tmp` is `/private/tmp` on macOS).
+- `stat` and `open` of a missing path are allowed.
+- A directory allows `stat` only. A test that lists it, or reads a path below it that is not listed, is not recorded. Neither is one that opens a directory it made at a missing path.
+- A path inside the repository is an error: use `record.files`.
+- Listing a path allows no environment variable. Put the ones the tests read, such as `HOME` and `PGHOST`, in `record.env`.
+- The values of `record.env` are hashed. With `HOME` there, different home directories give different hashes, whatever the state of the paths.
 
 ### Inputs that are not seen
 
@@ -321,7 +352,7 @@ The test log does not list the following. For a package whose result depends on 
 
 A file with an unknown field is an error.
 
-The plan and result formats are version `4`.
+The plan format is version `5`, the result format version `4`.
 
 `node` is set for `kind: node` only and `command` for `kind: command` only; their `args`, `build` and `record` lists are empty.
 
@@ -346,7 +377,7 @@ A Vitest target of a result has `tests`, the number of tests that ran. Its `fail
 
 ```json
 {
-  "version": 4,
+  "version": 5,
   "check": "unit",
   "commit": "<commit>",
   "reason": "1 targets selected, 1 skipped by pass records; 1 groups (estimated 0.00 min in total, target 7 min per group, at most 4 groups)",
@@ -359,7 +390,8 @@ A Vitest target of a result has `tests`, the number of tests that ran. Its `fail
     "files": [],
     "tools": {"node": ["node", "--version"]},
     "allow_skips": [],
-    "inputs": {"db": "postgres:17"}
+    "inputs": {"db": "postgres:17"},
+    "outside": ["~/.pgpass", "/tmp"]
   },
   "groups": [
     {"name": "1", "targets": [{"name": "example.com/example/calc", "hash": "<sha256>", "estimate_seconds": 0}]}
@@ -370,7 +402,7 @@ A Vitest target of a result has `tests`, the number of tests that ran. Its `fail
 
 A Go target of changed tests also has `tests`, the names of the only tests that run.
 
-`recorded` lists the targets skipped because of a pass record. `record` holds the names of environment variables only. The `hash` of a target that is never recorded is `""`. `estimate_seconds` is the expected run time in seconds.
+`recorded` lists the targets skipped because of a pass record. `record` holds the names of environment variables only, and `outside` as configured, without expanding `~`. The `hash` of a target that is never recorded is `""`. `estimate_seconds` is the expected run time in seconds.
 
 `build` holds the `go list` patterns that `devflow build` builds: the `packages` of the check with `changed`, `[]` with `all` and with `scope: tests`.
 

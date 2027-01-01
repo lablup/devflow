@@ -14,7 +14,7 @@ import (
 )
 
 // Version is the plan format version.
-const Version = 4
+const Version = 5
 
 // Plan is the output of `devflow plan`.
 type Plan struct {
@@ -85,6 +85,8 @@ type Record struct {
 	Tools      map[string][]string `json:"tools"`
 	AllowSkips []string            `json:"allow_skips"`
 	Inputs     map[string]string   `json:"inputs"`
+	// Outside are paths outside the repository as configured, "~" not expanded.
+	Outside []string `json:"outside"`
 }
 
 // Group is a set of targets run together.

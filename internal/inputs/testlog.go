@@ -115,6 +115,11 @@ func (s *Set) violation(t *Target, op, path, temp string) string {
 		if below(temp) {
 			return ""
 		}
+		// A directory may be looked at, but not listed: one that was there
+		// when it was hashed, or that is there now at a missing path.
+		if state, ok := s.outside[path]; ok && (op == "stat" || state != directory && !isDir(path)) {
+			return ""
+		}
 		return "reads a path outside the repository"
 	}
 	if below(t.testdata) || (op == "stat" && t.dirs[path]) {
@@ -133,6 +138,11 @@ func (s *Set) violation(t *Target, op, path, temp string) string {
 		return "lists directory " + rel
 	}
 	return "reads " + rel + ", which is not hashed"
+}
+
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // missingFile is the reason for a file that is not there.
