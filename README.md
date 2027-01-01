@@ -54,8 +54,10 @@ checks:
 | `repo.merge_bases` | no | list of strings |
 | `repo.required_checks` | no | list of strings |
 | `checks.<name>` | no | a check. The name starts with a letter or digit and has up to 100 letters, digits, `.`, `_` or `-`. Names cannot differ only in case |
-| `checks.<name>.kind` | yes | `go` or `node` |
+| `checks.<name>.kind` | yes | `go`, `node` or `command` |
 | `checks.<name>.dir` | no | module directory. Default `.`, inside the repository |
+| `checks.<name>.default` | no | `true` or `false`. Marks a default check. If no check has `true`, every check is a default check |
+| `checks.<name>.scope` | no | `tests`, `packages` or `all`: what `plan --scope changed` selects ("Changed scope"). Default `packages`. No effect on `--scope all` |
 | `checks.<name>.packages` | no | `go list` patterns, each matching at least one package. Default `["./..."]` |
 | `checks.<name>.args` | no | arguments added to `go test` |
 | `checks.<name>.always` | no | `go list` patterns. Matching targets always run and are never recorded. A pattern matching no package is an error |
@@ -69,9 +71,11 @@ checks:
 | `checks.<name>.split.max_groups` | no | largest number of groups, an integer of 1 or more. Default `4` |
 | `checks.<name>.split.target_minutes` | no | run time a group aims at, in minutes, more than 0. Default `7` |
 
+The keys from `packages` on are for `kind: go`; `changed.files` is also for `node`.
+
 ### Node checks
 
-A `kind: node` check takes `dir`, `changed.files` and the keys below. A key of the other kind is an error. It needs `commands` or `vitest`.
+A `kind: node` check takes `dir`, `default`, `scope`, `changed.files` and the keys below. A key of another kind is an error. It needs `commands` or `vitest`.
 
 ```yaml
 checks:
@@ -97,6 +101,38 @@ checks:
 | `vitest.shards` | no | number of shards of a run of every test, 1 to 256. Default `1`. Vitest fails if it exceeds the number of test files |
 | `changed.files` | no | same format as for Go. `run` is `all` or `none` only |
 
+### Command checks
+
+A `kind: command` check runs one command on the files it names.
+
+```yaml
+checks:
+  lint:
+    kind: command
+    dir: .
+    command: [golangci-lint, run]
+    files: ["**/*.go"]
+    exclude: ["**/testdata/**"]
+    pass: packages
+```
+
+It takes `dir`, `default`, `scope` (`packages` or `all`) and the keys below. A key of another kind and `changed` are errors.
+
+| Key | Required | Content |
+|---|---|---|
+| `command` | yes | command (list of strings, not empty), run in `dir` without a shell |
+| `files` | yes | globs of the target files, at least one. Relative to the repository root, with the syntax of `changed.files[].match` |
+| `exclude` | no | globs of files that are not targets |
+| `pass` | yes | arguments added to `command`: `files` the target files, `packages` the directories of those files, `none` no argument |
+
+- The target files are the tracked files of HEAD below `dir` that match `files` and not `exclude`. Symbolic links and submodules are not files.
+- Arguments are relative to `dir`, sorted, without duplicates and start with `./`; `dir` itself is `.`.
+- With `plan --scope changed` and `scope: packages`, only the changed target files count. A deleted file is never passed with `files`; with `packages` its directory is passed if it still has a target file; with `none` it runs the command.
+- With `--scope all` or `scope: all`, every target file counts.
+- The plan has one target named as the check, in group `1`, or no group if there is nothing to pass (`none`: no target file). Then nothing runs and `gate` passes.
+- The command passes with exit code 0. The target has no hash and there are no pass records. `--records` and `--all` have no effect.
+- A change to a file that does not match `files`, such as the configuration of the tool, does not select any file.
+
 Unknown keys, duplicate keys and invalid types or values are all reported as `.devflow.yaml:line:column: message`. The location of a YAML syntax error is approximate.
 
 Go code reads the file with the `github.com/lablup/devflow/config` package.
@@ -114,8 +150,9 @@ devflow record --plan <file> --results <dir> --records <dir>
 - `--config-ref`: reads `.devflow.yaml` of that ref. A pull request gives its base commit. A missing ref is an error; only if the ref has no file is the working tree file read, with a notice on stderr.
 - `plan`: puts targets with a record of the same hash that passed less than 7 days ago in `recorded` and splits the rest into groups ("Groups" below). `--all` ignores the pass records (`entries`) but still uses `timings`.
 - `--scope`: the default `all` is every target. `changed` needs `--base` and keeps the targets of "Changed scope". `--base` is for `changed` only.
+- `DefaultChecks` of the `config` package lists the default checks by name; no command uses `default` yet.
 - `--input`: hashes a value the results depend on, such as a database image. It is written into the plan, so do not give secrets.
-- `run`: runs what the plan says (node: "Node plans and runs") without reading `.devflow.yaml`. The commit of the plan must be checked out. The `go test` output goes to stdout, followed by one line per target that is not recorded, with the reason. On failure it writes the result file, then exits 1. It adds `-count=1` and `-exec` to `go test`, and gives the tests a temporary directory of their own, removed afterwards.
+- `run`: runs what the plan says (node: "Node plans and runs", command: "Command checks") without reading `.devflow.yaml`. The commit of the plan must be checked out. The `go test` output goes to stdout, followed by one line per target that is not recorded, with the reason. On failure it writes the result file, then exits 1. It adds `-count=1` and `-exec` to `go test`, and gives the tests a temporary directory of their own, removed afterwards.
 - `build`: builds the `build` patterns of the plan with `go build`, without reading `.devflow.yaml`, and writes a result file. The commit of the plan must be checked out. A plan with an empty `build` is an error. Nothing that is built is kept (`-o` is the null device).
   Of `args` it uses the build flags before `-args` only (`-race`, `-msan`, `-asan`, `-tags`, `-mod`, `-trimpath`, `-gcflags`, `-ldflags`, `-cover` and so on), not test flags or `-n`. Test files are not compiled, and packages of test files only are skipped.
 - `gate`: passes only if every planned target has exactly one `pass` result and no result has an `error`. A plan with a non-empty `build` also needs exactly one passed build result; with an empty one, a build result fails. It reads every `*.json` below the results directory. A plan without groups and with an empty `build` passes without results.
@@ -129,6 +166,14 @@ devflow record --plan <file> --results <dir> --records <dir>
 | 2 | usage, configuration or input error |
 
 ## Changed scope
+
+The `scope` of a check decides what `plan --scope changed` selects:
+
+| `scope` | Selected |
+|---|---|
+| `packages` (default) | as described below and in "Changed scope of Node checks" and "Command checks" |
+| `tests` | for now the same as `packages`: whole packages and test files, not single test functions. An error for `kind: command` |
+| `all` | every target. The build of a Go check is the same as with `packages`, and the base is not read. `reason` names the scope of the check |
 
 The changed files of `plan --scope changed --base <ref>` are the commit difference from the merge base of `<ref>` and HEAD to HEAD. A rename is a deletion and an addition. Uncommitted changes are not seen. It is an error if there is no merge base, as in a shallow clone.
 
@@ -236,7 +281,7 @@ A file with an unknown field is an error.
 
 The plan and result formats are version `4`.
 
-`node` is set for `kind: node` only; its `args`, `build` and `record` lists are empty.
+`node` is set for `kind: node` only and `command` for `kind: command` only; their `args`, `build` and `record` lists are empty.
 
 ```json
 "node": {
@@ -244,6 +289,12 @@ The plan and result formats are version `4`.
   "vitest": {"args": [], "shards": 1, "related": ["react/src/a.ts"]}
 }
 ```
+
+```json
+"command": {"command": ["golangci-lint", "run"], "args": ["./calc", "./greet"]}
+```
+
+`command.args` are the arguments added to `command.command`, relative to `dir`; `[]` without arguments.
 
 `vitest` is `null` for a check without Vitest. `related` lists the changed sources relative to the repository root; `[]` means every test.
 

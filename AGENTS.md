@@ -10,13 +10,13 @@ Check tooling shared by repositories. Usage and formats are in `README.md`.
 | `cmd/devflow/` | executable. No logic |
 | `internal/cli/` | commands, one file each, and exit codes |
 | `internal/plan/` | plan format (`plan.go`), target selection (`select.go`), grouping (`group.go`) |
-| `internal/scope/` | targets chosen by changed files and the `changed.files` rules. Reads no files and no git |
+| `internal/scope/` | targets chosen by changed files and the `changed.files` rules, files of command checks. Reads no files and no git |
 | `internal/result/` | result format |
 | `internal/gate/` | compares the plan with the results |
 | `internal/record/` | pass record format |
 | `internal/inputs/` | target hashes, test log checks |
 | `internal/golang/` | `go list`, `go test -json`, `go build` |
-| `internal/node/` | commands and Vitest runs of node checks, files that the configurations name |
+| `internal/node/` | commands of node and command checks, Vitest runs, files that the configurations name |
 | `internal/gitrepo/` | git reads |
 | `internal/jsonfile/` | JSON file reads and writes |
 | `lint/` | golangci-lint module plugin `devflow` and its analyzers. Public packages imported by other repositories. Rules and how to add one: `lint/README.md` |

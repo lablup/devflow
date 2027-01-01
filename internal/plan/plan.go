@@ -21,7 +21,8 @@ type Plan struct {
 	Check   string `json:"check"`
 	Commit  string `json:"commit"`
 	Reason  string `json:"reason"`
-	// Kind, Dir, Args and Node are how `devflow run` executes the targets.
+	// Kind, Dir, Args, Node and Command are how `devflow run` executes the
+	// targets.
 	Kind string   `json:"kind"`
 	Dir  string   `json:"dir"`
 	Args []string `json:"args"`
@@ -34,6 +35,16 @@ type Plan struct {
 	Recorded []string `json:"recorded"`
 	// Node is set for the node kind only.
 	Node *Node `json:"node,omitempty"`
+	// Command is set for the command kind only.
+	Command *Command `json:"command,omitempty"`
+}
+
+// Command is how the target of a command check runs.
+type Command struct {
+	Command []string `json:"command"`
+	// Args are added to Command: "." or paths starting with "./", relative to
+	// the directory of the check.
+	Args []string `json:"args"`
 }
 
 // Node is how the targets of a node check run.
@@ -108,10 +119,12 @@ func (p *Plan) validate() error {
 		return fmt.Errorf("invalid check name %q", p.Check)
 	case p.Commit == "":
 		return errors.New("commit is missing")
-	case p.Kind != config.KindGo && p.Kind != config.KindNode:
+	case p.Kind != config.KindGo && p.Kind != config.KindNode && p.Kind != config.KindCommand:
 		return fmt.Errorf("unsupported kind %q", p.Kind)
 	case (p.Kind == config.KindNode) != (p.Node != nil):
 		return errors.New("node must be set for kind node only")
+	case (p.Kind == config.KindCommand) != (p.Command != nil):
+		return errors.New("command must be set for kind command only")
 	case !filepath.IsLocal(p.Dir):
 		return fmt.Errorf("dir %q is not inside the repository", p.Dir)
 	case p.Args == nil:
@@ -141,6 +154,29 @@ func (p *Plan) validate() error {
 	}
 	if p.Node != nil {
 		return p.Node.validate(targets)
+	}
+	if p.Command != nil {
+		return p.validateCommand(targets)
+	}
+	return nil
+}
+
+// validateCommand checks the command and that the only target is the check.
+func (p *Plan) validateCommand(targets map[string]bool) error {
+	c := p.Command
+	if len(c.Command) == 0 || c.Command[0] == "" || c.Args == nil {
+		return errors.New("invalid command settings")
+	}
+	if slices.ContainsFunc(c.Args, func(a string) bool {
+		return a != "." && (!strings.HasPrefix(a, "./") || !filepath.IsLocal(a))
+	}) {
+		return errors.New("invalid command argument")
+	}
+	if len(p.Groups) > 1 || len(p.Groups) == 1 && (p.Groups[0].Name != "1" || len(targets) != 1 || !targets[p.Check]) {
+		return errors.New("a command plan has at most one group, 1, with the check as its target")
+	}
+	if len(p.Build) > 0 {
+		return errors.New("a command plan has no build")
 	}
 	return nil
 }

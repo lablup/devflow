@@ -77,6 +77,13 @@ func planCommand(e env, args []string) error {
 	if err != nil {
 		return err
 	}
+	if repo.check.Kind == config.KindCommand {
+		p, err := commandPlan(repo, dir, *check, *base, given)
+		if err != nil {
+			return err
+		}
+		return e.writePlan(p, *out)
+	}
 	if repo.check.Kind == config.KindNode {
 		// Node targets have no hash, so the pass records do not apply.
 		p, err := nodePlan(repo, dir, *check, *base, given)
@@ -98,7 +105,9 @@ func planCommand(e env, args []string) error {
 	build, scopeReason := []string{}, ""
 	if *scopeName == scopeChanged {
 		var why string
-		if names, why, err = changedScope(repo, dir, *base, names, always, e.stderr); err != nil {
+		if repo.check.Scope == config.ScopeAll {
+			why = fmt.Sprintf("scope changed: all %d targets, by the scope of the check", len(names))
+		} else if names, why, err = changedScope(repo, dir, *base, names, always, e.stderr); err != nil {
 			return err
 		}
 		// Every package is built, whatever is tested.
@@ -153,6 +162,25 @@ func planCommand(e env, args []string) error {
 		Recorded: selection.Recorded,
 	}
 	return e.writePlan(p, *out)
+}
+
+// untestedPlan is the start of a plan of a kind without `go test`: it has no
+// target hashes and no pass records.
+func untestedPlan(repo repository, check string, inputs map[string]string) plan.Plan {
+	return plan.Plan{
+		Version: plan.Version,
+		Check:   check,
+		Commit:  repo.commit,
+		Kind:    repo.check.Kind,
+		Dir:     repo.check.Dir,
+		Args:    []string{},
+		Build:   []string{},
+		Record: plan.Record{
+			Env: []string{}, Files: []string{}, Tools: map[string][]string{}, AllowSkips: []string{}, Inputs: inputs,
+		},
+		Groups:   []plan.Group{},
+		Recorded: []string{},
+	}
 }
 
 func (e env) writePlan(p plan.Plan, out string) error {

@@ -1,7 +1,10 @@
 // Package config reads .devflow.yaml, the per-repository devflow settings.
 package config
 
-import "regexp"
+import (
+	"regexp"
+	"slices"
+)
 
 // FileName is the configuration file at the repository root.
 const FileName = ".devflow.yaml"
@@ -11,8 +14,23 @@ const Version = 1
 
 // Check kinds.
 const (
-	KindGo   = "go"
-	KindNode = "node"
+	KindGo      = "go"
+	KindNode    = "node"
+	KindCommand = "command"
+)
+
+// Values of Check.Scope: what the changed files select.
+const (
+	ScopeTests    = "tests"
+	ScopePackages = "packages"
+	ScopeAll      = "all"
+)
+
+// Values of Check.Pass: the arguments a command check adds to its command.
+const (
+	PassFiles    = "files"
+	PassPackages = "packages"
+	PassNone     = "none"
 )
 
 // Config is the content of .devflow.yaml.
@@ -31,11 +49,17 @@ type Repo struct {
 // Check is one verification of the repository.
 //
 // Packages, Args, Always, Record and Split are for the go kind only, Commands
-// and Vitest for the node kind only.
+// and Vitest for the node kind only, Command, Files, Exclude and Pass for the
+// command kind only. Changed is not for the command kind.
 type Check struct {
 	Kind string
 	// Dir is the module or package directory, relative to the repository root.
-	Dir      string
+	Dir string
+	// Default marks a default check. Config.DefaultChecks applies it.
+	Default bool
+	// Scope is ScopeTests, ScopePackages or ScopeAll. It is empty if the file
+	// does not give it, which means ScopePackages.
+	Scope    string
 	Packages []string
 	// Args are added to `go test`.
 	Args []string
@@ -52,6 +76,31 @@ type Check struct {
 	Commands map[string][]string
 	// Vitest is nil for a check that runs no Vitest tests.
 	Vitest *Vitest
+	// Command runs in Dir without a shell.
+	Command []string
+	// Files and Exclude are globs relative to the repository root. The targets
+	// are the files below Dir that match Files and not Exclude.
+	Files   []string
+	Exclude []string
+	// Pass is PassFiles, PassPackages or PassNone.
+	Pass string
+}
+
+// DefaultChecks returns the sorted names of the checks marked as default, or of
+// every check if none is marked.
+func (c *Config) DefaultChecks() []string {
+	every, marked := []string{}, []string{}
+	for name, check := range c.Checks {
+		every = append(every, name)
+		if check.Default {
+			marked = append(marked, name)
+		}
+	}
+	if len(marked) == 0 {
+		marked = every
+	}
+	slices.Sort(marked)
+	return marked
 }
 
 // Vitest is how the Vitest tests of a check run.
