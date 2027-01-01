@@ -40,14 +40,18 @@ func changedScope(repo repository, dir, base string, names, always []string, std
 		return nil, "", err
 	}
 	var before []scope.Package
+	var beforeNames []string
 	if deleted {
-		if before, err = basePackages(repo, mergeBase, patterns, stderr); err != nil {
+		if before, beforeNames, err = basePackages(repo, mergeBase, patterns, stderr); err != nil {
 			// What the deleted files belonged to is unknown.
 			fmt.Fprintf(stderr, "devflow: cannot list the packages of the merge base: %v\n", err)
 			return names, fmt.Sprintf("scope changed: all %d targets, the packages of the merge base cannot be listed", len(names)), nil
 		}
 	}
-	r := scope.Select(changes, head, before, repo.check.Changed.Files)
+	r := scope.Select(changes,
+		scope.Commit{Packages: head, Targets: names},
+		scope.Commit{Packages: before, Targets: beforeNames},
+		repo.check.Changed.Files)
 	switch {
 	case len(r.Unmatched) > 0:
 		return names, fmt.Sprintf("scope changed: all %d targets, no rule for %s", len(names), listed(r.Unmatched)), nil
@@ -56,7 +60,7 @@ func changedScope(repo repository, dir, base string, names, always []string, std
 	}
 	var byRules []string
 	if len(r.Patterns) > 0 {
-		if byRules, err = golang.List(dir, r.Patterns, stderr); err != nil {
+		if byRules, err = golang.List(dir, repo.check.Args, r.Patterns, stderr); err != nil {
 			return nil, "", fmt.Errorf("changed.files: %w", err)
 		}
 	}
@@ -94,22 +98,28 @@ func listed(files []string) string {
 	return s
 }
 
-// basePackages lists the packages of a copy of the commit.
-func basePackages(repo repository, commit string, patterns []string, stderr io.Writer) ([]scope.Package, error) {
+// basePackages lists the packages of a copy of the commit, and those of them
+// that were targets of the check.
+func basePackages(repo repository, commit string, patterns []string, stderr io.Writer) ([]scope.Package, []string, error) {
 	temp, err := os.MkdirTemp("", "devflow-base-")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer os.RemoveAll(temp)
 	root := filepath.Join(temp, "tree")
 	if err := gitrepo.Export(repo.root, commit, root); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	dir, err := golang.ModuleDir(root, repo.check.Dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return packagesBelow(root, dir, repo.check.Args, patterns, stderr)
+	packages, err := packagesBelow(root, dir, repo.check.Args, patterns, stderr)
+	if err != nil {
+		return nil, nil, err
+	}
+	targets, err := golang.List(dir, repo.check.Args, repo.check.Packages, stderr)
+	return packages, targets, err
 }
 
 // packagesBelow lists packages with their paths relative to root.
@@ -139,6 +149,9 @@ func packagesBelow(root, dir string, args, patterns []string, stderr io.Writer) 
 			if !filepath.IsAbs(f) {
 				pkg.Files = append(pkg.Files, filepath.ToSlash(filepath.Join(rel, f)))
 			}
+		}
+		if pkg.Linked, err = linked(root, pkg); err != nil {
+			return nil, err
 		}
 		packages = append(packages, pkg)
 	}

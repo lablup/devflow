@@ -76,13 +76,13 @@ func planCommand(e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	names, err := golang.List(dir, repo.check.Packages, e.stderr)
+	names, err := golang.List(dir, repo.check.Args, repo.check.Packages, e.stderr)
 	if err != nil {
 		return err
 	}
 	var always []string
 	if len(repo.check.Always) > 0 {
-		if always, err = golang.List(dir, repo.check.Always, e.stderr); err != nil {
+		if always, err = golang.List(dir, repo.check.Args, repo.check.Always, e.stderr); err != nil {
 			return fmt.Errorf("always: %w", err)
 		}
 	}

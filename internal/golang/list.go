@@ -135,11 +135,11 @@ func importPaths(packages []Package) []string {
 	return slices.Compact(names)
 }
 
-// List returns the import paths matching the patterns, sorted. Every pattern
-// must match a package. Packages that do not build are included so that testing
+// List returns the import paths matching the patterns, sorted, as built with the
+// arguments of `go test`. Every pattern must match a package. Packages that do not build are included so that testing
 // them fails.
-func List(dir string, patterns []string, stderr io.Writer) ([]string, error) {
-	l, err := list(dir, nil, patterns, stderr)
+func List(dir string, args, patterns []string, stderr io.Writer) ([]string, error) {
+	l, err := list(dir, BuildFlags(args), patterns, stderr)
 	if err != nil {
 		return nil, err
 	}
@@ -150,11 +150,15 @@ func List(dir string, patterns []string, stderr io.Writer) ([]string, error) {
 }
 
 // Packages returns the packages matching any of the patterns, as built with the
-// arguments of `go test`. A pattern may match nothing.
+// arguments of `go test`. It fails if `go list` reports an error that is not a
+// package, such as a module it cannot find: the list would lack packages.
 func Packages(dir string, args, patterns []string, stderr io.Writer) ([]Package, error) {
 	l, err := list(dir, BuildFlags(args), patterns, stderr)
 	if err != nil {
 		return nil, err
+	}
+	if len(l.reasons) > 0 {
+		return nil, fmt.Errorf("go list: %s", strings.Join(l.reasons, "; "))
 	}
 	return l.packages, nil
 }

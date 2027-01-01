@@ -255,3 +255,98 @@ func TestScopeErrors(t *testing.T) {
 		t.Fatal(errOut)
 	}
 }
+
+// symlink adds a link below dir, creating its directory.
+func symlink(t *testing.T, dir, target, name string) {
+	t.Helper()
+	path := filepath.Join(dir, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.FromSlash(target), path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestScopeSymbolicLinks(t *testing.T) {
+	c := newBranch(t, map[string]string{
+		"lnk/lnk_test.go": "package lnk\n",
+		"shared/data/x":   "x\n",
+		"shared/file":     "f\n",
+		"shared/gen.src":  "package lnk\n",
+		"shared/deep/y":   "y\n",
+	})
+	// To a directory, a file outside every package, a file of another package,
+	// through a second link, and a source file.
+	symlink(t, c.dir, "../../shared/data", "lnk/testdata/data")
+	symlink(t, c.dir, "../../shared/file", "lnk/testdata/file")
+	symlink(t, c.dir, "../../calc/calc.go", "lnk/testdata/calc")
+	symlink(t, c.dir, "../deep", "shared/data/deep")
+	symlink(t, c.dir, "../shared/gen.src", "lnk/gen.go")
+	commit(t, c.dir)
+	git(t, c.dir, "branch", "-f", "base")
+
+	for _, name := range []string{"shared/data/x", "shared/file", "shared/deep/y"} {
+		expect(t, c.changed(map[string]string{name: "changed\n"}), "greet", "lnk")
+		expect(t, c.changed(map[string]string{name: ""}), "greet", "lnk")
+	}
+	expect(t, c.changed(map[string]string{"shared/data/new": "n\n"}), "greet", "lnk")
+	expect(t, c.changed(map[string]string{"shared/gen.src": "package lnk\n\nconst G = 1\n"}), "greet", "lnk")
+	expect(t, c.changed(map[string]string{"calc/calc.go": "package calc\n"}), "calc", "greet", "lnk")
+}
+
+// A merge base that cannot be listed is not an empty one.
+func TestScopeUnlistableBase(t *testing.T) {
+	c := newBranch(t, map[string]string{
+		".devflow.yaml": "version: 1\nchecks:\n  unit:\n    kind: go\n    changed:\n      files: [{match: [\"**\"], run: none}]\n",
+		"go.work":       "go 1.27.0\n\nuse .\n",
+		"notes":         "n\n",
+	})
+	// The workspace of the checkout does not contain the copy of the base.
+	dir, err := filepath.EvalSymlinks(c.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOWORK", filepath.Join(dir, "go.work"))
+	p := c.changed(map[string]string{"notes": ""})
+	expect(t, p, "calc", "greet", "nodoc")
+	if !strings.HasPrefix(p.Reason, "scope changed: all 3 targets, the packages of the merge base cannot be listed; ") {
+		t.Fatal(p.Reason)
+	}
+}
+
+func TestScopePackagesThatAreNotTargets(t *testing.T) {
+	const config = "version: 1\nchecks:\n  unit:\n    kind: go\n    packages: [./calc, ./greet, ./old/...]\n" +
+		"    changed:\n      files: [{match: [\"docs/**\", \"skip/**\"], run: none}]\n"
+	c := newBranch(t, map[string]string{
+		".devflow.yaml": config,
+		"lib/lib.go":    "package lib\n",
+		"skip/skip.go":  "package skip\n",
+		"old/a/a.go":    "package a\n",
+		"old/b/b.go":    "package b\n",
+	})
+	all := []string{"calc", "greet", "old/a", "old/b"}
+	p := c.changed(map[string]string{"lib/extra.go": "package lib\n"})
+	expect(t, p, all...)
+	if !strings.Contains(p.Reason, `no rule for "lib/extra.go"`) {
+		t.Fatal(p.Reason)
+	}
+	// The rules apply to a package that is not a target, changed or removed.
+	expect(t, c.changed(map[string]string{"skip/skip.go": "package skip\n\nconst S = 1\n"}))
+	expect(t, c.changed(map[string]string{"skip/skip.go": ""}))
+	p = c.changed(map[string]string{"lib/lib.go": ""})
+	expect(t, p, all...)
+	// A removed target selects nothing.
+	expect(t, c.changed(map[string]string{"old/b/b.go": ""}))
+}
+
+func TestPlanUsesBuildTags(t *testing.T) {
+	const config = "version: 1\nchecks:\n  unit:\n    kind: go\n    args: [-tags=e2e]\n"
+	c := newBranch(t, map[string]string{
+		".devflow.yaml": config + "    always: [./e2e]\n    changed:\n      files: [{match: [notes], run: [./tagged]}]\n",
+		"e2e/e_test.go": "//go:build e2e\n\npackage e2e\n",
+		"tagged/t.go":   "//go:build e2e\n\npackage tagged\n",
+	})
+	expect(t, c.plan(), "calc", "e2e", "greet", "nodoc", "tagged")
+	expect(t, c.changed(map[string]string{"notes": "n\n"}), "e2e", "tagged")
+}

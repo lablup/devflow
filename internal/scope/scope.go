@@ -15,45 +15,72 @@ type Change struct {
 	Deleted bool
 }
 
-// Package is a package of one commit. Dir and Files are relative to the
-// repository root, with slashes.
+// Package is a package of one commit. The paths are relative to the repository
+// root, with slashes.
 type Package struct {
 	Name  string
 	Dir   string
 	Files []string
+	// Linked are the paths that symbolic links among the files of the package
+	// and its testdata lead to, with everything below them.
+	Linked []string
+}
+
+// Commit is what is known of the packages of one commit.
+type Commit struct {
+	Packages []Package
+	// Targets are the names of the packages that are targets of the check.
+	Targets []string
 }
 
 // Result is what the changed files call for.
 type Result struct {
-	// Packages are the head packages that changed files belong to, sorted.
+	// Packages are the head targets that changed files belong to, sorted.
 	Packages []string
 	// Patterns are the `go list` patterns of the matched rules, sorted.
 	Patterns []string
 	// All lists the files whose rule runs every target, Unmatched those that
-	// belong to no package and match no rule. Either means every target.
+	// are left to the rules and match none. Either means every target.
 	All, Unmatched []string
 }
 
-// Select assigns every change to its packages or else to a rule. base holds the
-// packages before the change; it is only used for deleted files.
-func Select(changes []Change, head, base []Package, rules []config.FileRule) Result {
-	byDir := map[string][]string{}
-	for _, p := range head {
-		byDir[p.Dir] = append(byDir[p.Dir], p.Name)
+// Select assigns every change to the targets it belongs to. A file that belongs
+// to no package, or to a package that is not a target, follows the rules. base
+// is only used for deleted files.
+func Select(changes []Change, head, base Commit, rules []config.FileRule) Result {
+	byDir := func(c Commit) map[string][]string {
+		m := map[string][]string{}
+		for _, p := range c.Packages {
+			m[p.Dir] = append(m[p.Dir], p.Name)
+		}
+		return m
 	}
-	headOwners, baseOwners := owners(head), owners(base)
+	headDirs, baseDirs := byDir(head), byDir(base)
+	headOwners, baseOwners := owners(head.Packages), owners(base.Packages)
 	var r Result
 	for _, c := range changes {
 		dirs := headOwners(c.Path)
 		if c.Deleted {
-			// A directory that is no longer a package selects nothing: the
-			// build covers its removal.
 			dirs = append(dirs, baseOwners(c.Path)...)
 		}
-		if len(dirs) > 0 {
-			for _, dir := range dirs {
-				r.Packages = append(r.Packages, byDir[dir]...)
+		byRule := len(dirs) == 0
+		for _, dir := range dirs {
+			names, targets := headDirs[dir], head.Targets
+			// A target that is no longer a package selects nothing: the build
+			// covers its removal.
+			if names == nil {
+				names, targets = baseDirs[dir], base.Targets
 			}
+			for _, name := range names {
+				switch {
+				case !slices.Contains(targets, name):
+					byRule = true
+				case headDirs[dir] != nil:
+					r.Packages = append(r.Packages, name)
+				}
+			}
+		}
+		if !byRule {
 			continue
 		}
 		i := slices.IndexFunc(rules, func(rule config.FileRule) bool {
@@ -76,8 +103,8 @@ func Select(changes []Change, head, base []Package, rules []config.FileRule) Res
 }
 
 // owners returns a function giving the directories of the packages that a file
-// belongs to: a .go file of the directory, a file that `go list` reports or a
-// file below testdata.
+// belongs to: a .go file of the directory, a file that `go list` reports, a file
+// below testdata or a file that a symbolic link of the package leads to.
 func owners(packages []Package) func(file string) []string {
 	dirs, files := map[string]bool{}, map[string][]string{}
 	for _, p := range packages {
@@ -88,6 +115,13 @@ func owners(packages []Package) func(file string) []string {
 	}
 	return func(file string) []string {
 		out := slices.Clone(files[file])
+		for _, p := range packages {
+			if slices.ContainsFunc(p.Linked, func(to string) bool {
+				return to == "." || file == to || strings.HasPrefix(file, to+"/")
+			}) {
+				out = append(out, p.Dir)
+			}
+		}
 		if dir := path.Dir(file); dirs[dir] && strings.HasSuffix(file, ".go") {
 			out = append(out, dir)
 		}

@@ -39,6 +39,8 @@ func TestSelect(t *testing.T) {
 		{Name: "root", Dir: "."},
 	}
 	base := []Package{{Name: "gone", Dir: "gone", Files: []string{"gone/gone.go", "a/old.s"}}}
+	headCommit := Commit{Packages: head, Targets: []string{"a", "b", "root"}}
+	baseCommit := Commit{Packages: base, Targets: []string{"gone"}}
 	rules := []config.FileRule{
 		{Match: []string{"ci/*"}, All: true},
 		{Match: []string{"**/*.md"}},
@@ -60,12 +62,12 @@ func TestSelect(t *testing.T) {
 		{"base is for deletions", []Change{{Path: "a/old.s"}}, Result{Patterns: []string{"./r"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := Select(tc.changes, head, base, rules); !reflect.DeepEqual(got, tc.want) {
+			if got := Select(tc.changes, headCommit, baseCommit, rules); !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("got %+v, want %+v", got, tc.want)
 			}
 		})
 	}
-	got := Select([]Change{{Path: "z"}}, head, nil, nil)
+	got := Select([]Change{{Path: "z"}}, headCommit, Commit{}, nil)
 	if !reflect.DeepEqual(got.Unmatched, []string{"z"}) {
 		t.Fatalf("got %+v", got)
 	}

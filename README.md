@@ -4,7 +4,7 @@ Shared checks for Go repositories.
 
 The golangci-lint plugin that finds changes of global state in tests is described in [`lint/README.md`](lint/README.md).
 
-`devflow plan` 은 검사의 대상을 묶음으로 나누고, `devflow run` 은 묶음 하나를 실행하고, `devflow gate` 는 결과를 계획과 비교합니다. `devflow record` 가 저장한 통과 기록이 있는 대상은 다음 계획에서 빠집니다. 바뀐 파일의 범위("Changed scope")에서는 `devflow build` 가 모든 패키지를 빌드합니다.
+`devflow plan` splits the targets of a check into groups, `devflow run` runs one group, and `devflow gate` compares the results with the plan. Targets with a pass record saved by `devflow record` are left out of the next plan. With the scope of changed files ("Changed scope"), `devflow build` builds every package.
 
 The reusable workflow that Go repositories call is described in [`docs/go-workflow.md`](docs/go-workflow.md).
 
@@ -61,9 +61,9 @@ checks:
 | `checks.<name>.record.files` | no | globs of files relative to the repository root; `*` stays within one directory. The paths and content are hashed. A glob matching no regular file is an error |
 | `checks.<name>.record.tools` | no | for each tool name, the command (list of strings) that prints its version. It runs at the repository root and its output is hashed. A failing command is an error |
 | `checks.<name>.record.allow_skips` | no | tests that may be skipped in a recorded pass, as `<import path>.<test name>`; a subtest is `TestA/sub` |
-| `checks.<name>.changed.files` | no | 패키지에 속하지 않는 바뀐 파일의 규칙 목록. 위에서부터 처음 맞는 규칙을 씁니다 |
-| `checks.<name>.changed.files[].match` | yes | 저장소 루트 기준 glob 목록(비어 있지 않음). `**` 는 경로 요소 전체로만 쓰며 여러 디렉터리이고, 끝에 있으면 그 아래 전부입니다. 나머지 요소는 `path.Match` 문법입니다 |
-| `checks.<name>.changed.files[].run` | yes | `all`(모든 대상), `none`(없음) 또는 `go list` 패턴 목록(비어 있지 않음, `all` 과 `none` 항목은 안 됨) |
+| `checks.<name>.changed.files` | no | rules for changed files that belong to no target. The first rule that matches a file applies |
+| `checks.<name>.changed.files[].match` | yes | globs relative to the repository root, at least one. `**` is a whole path element standing for any number of directories, at the end for everything below. Other elements use the `path.Match` syntax |
+| `checks.<name>.changed.files[].run` | yes | `all` (every target), `none` or a list of `go list` patterns, at least one, without `all` and `none` |
 | `checks.<name>.split.max_groups` | no | largest number of groups, an integer of 1 or more. Default `4` |
 | `checks.<name>.split.target_minutes` | no | run time a group aims at, in minutes, more than 0. Default `7` |
 
@@ -81,14 +81,14 @@ devflow gate --plan <file> --results <dir>
 devflow record --plan <file> --results <dir> --records <dir>
 ```
 
-- `--config-ref`: reads `.devflow.yaml` of that ref. A pull request gives its merge base. A missing ref is an error; only if the ref has no file is the working tree file read, with a notice on stderr.
+- `--config-ref`: reads `.devflow.yaml` of that ref. A pull request gives its base commit. A missing ref is an error; only if the ref has no file is the working tree file read, with a notice on stderr.
 - `plan`: puts targets with a record of the same hash that passed less than 7 days ago in `recorded` and splits the rest into groups ("Groups" below). `--all` ignores the pass records (`entries`) but still uses `timings`.
-- `--scope`: 기본 `all` 은 모든 대상입니다. `changed` 는 `--base` 가 필요하고 "Changed scope" 의 대상만 냅니다. `--base` 는 `changed` 에서만 씁니다.
+- `--scope`: the default `all` is every target. `changed` needs `--base` and keeps the targets of "Changed scope". `--base` is for `changed` only.
 - `--input`: hashes a value the results depend on, such as a database image. It is written into the plan, so do not give secrets.
 - `run`: runs what the plan says without reading `.devflow.yaml`. The commit of the plan must be checked out. The `go test` output goes to stdout, followed by one line per target that is not recorded, with the reason. On failure it writes the result file, then exits 1. It adds `-count=1` and `-exec` to `go test`, and gives the tests a temporary directory of their own, removed afterwards.
-- `build`: `.devflow.yaml` 을 읽지 않고 계획의 `build` 패턴을 `go build` 로 빌드해 결과 파일을 씁니다. 계획의 commit 이 체크아웃되어 있어야 합니다. `build` 가 빈 계획은 에러입니다. 산출물은 남기지 않습니다(`-o` 는 null 장치).
-  `args` 중 빌드 플래그(`-race`, `-msan`, `-asan`, `-tags`, `-mod`, `-trimpath`, `-gcflags`, `-ldflags`, `-cover` 등)만 `-args` 앞에서 골라 씁니다. 테스트 플래그와 `-n` 은 쓰지 않습니다. 테스트 파일은 컴파일하지 않고, 테스트 파일만 있는 패키지는 건너뜁니다.
-- `gate`: 계획한 모든 대상에 `pass` 결과가 정확히 하나씩 있고 `error` 가 있는 결과가 없어야 통과합니다. `build` 가 비어 있지 않은 계획은 통과한 빌드 결과가 정확히 하나 있어야 하고, 빈 계획은 빌드 결과가 있으면 실패합니다. 결과 디렉터리 아래의 모든 `*.json` 을 읽습니다. 묶음이 없고 `build` 가 빈 계획은 결과 없이 통과합니다.
+- `build`: builds the `build` patterns of the plan with `go build`, without reading `.devflow.yaml`, and writes a result file. The commit of the plan must be checked out. A plan with an empty `build` is an error. Nothing that is built is kept (`-o` is the null device).
+  Of `args` it uses the build flags before `-args` only (`-race`, `-msan`, `-asan`, `-tags`, `-mod`, `-trimpath`, `-gcflags`, `-ldflags`, `-cover` and so on), not test flags or `-n`. Test files are not compiled, and packages of test files only are skipped.
+- `gate`: passes only if every planned target has exactly one `pass` result and no result has an `error`. A plan with a non-empty `build` also needs exactly one passed build result; with an empty one, a build result fails. It reads every `*.json` below the results directory. A plan without groups and with an empty `build` passes without results.
 - `record`: saves in `<dir>/<check>.json` the hash of each target that passed with an empty `not_recorded`, dated at the start of its run. It removes the hashes of planned targets that failed or have no result, and entries older than 7 days or dated in the future. It updates the `timings` of every passed target. A result with an `error` saves no hash. A result of another check or commit is an error.
 - Run `record` on the default branch only.
 
@@ -100,16 +100,19 @@ devflow record --plan <file> --results <dir> --records <dir>
 
 ## Changed scope
 
-`plan --scope changed --base <ref>` 의 바뀐 파일은 `<ref>` 와 HEAD 의 merge base 부터 HEAD 까지의 커밋 차이입니다. rename 은 삭제와 추가입니다. 커밋하지 않은 변경은 보지 않습니다. merge base 를 구할 수 없으면(얕은 clone 등) 에러입니다.
+The changed files of `plan --scope changed --base <ref>` are the commit difference from the merge base of `<ref>` and HEAD to HEAD. A rename is a deletion and an addition. Uncommitted changes are not seen. It is an error if there is no merge base, as in a shallow clone.
 
-패키지에 속하는 파일:
+Files of a package:
 
-- 패키지 디렉터리에 바로 있는 `.go`, `go list` 가 그 패키지의 소스로 내는 파일, embed 파일(여러 패키지면 모두), `testdata` 아래 파일입니다. `go list` 는 `args` 의 빌드 플래그로 실행합니다.
-- 삭제한 파일은 merge base 에서 속하던 패키지도 같은 기준으로 봅니다. HEAD 에 패키지가 없는 디렉터리는 어떤 대상도 고르지 않고 빌드만 실행합니다. merge base 의 패키지를 읽을 수 없으면 모든 대상을 실행합니다.
+- the `.go` files directly in its directory, the files `go list` reports as its sources, its embedded files and the files below its `testdata`. A file of several packages belongs to all of them.
+- the files that symbolic links among these lead to, inside the repository, with everything below a linked directory. The package with the link is selected wherever the target is.
+- a deleted file also belongs to the packages it belonged to at the merge base. A removed target selects no target, only the build. If the packages of the merge base cannot be listed, every target runs.
 
-패키지에 속하지 않는 파일(`go.mod`, `go.sum`, 중첩 모듈, 모듈 밖의 파일 등)은 `changed.files` 의 처음 맞는 규칙을 따릅니다. 맞는 규칙이 없는 파일이 하나라도 있으면 모든 대상을 실행합니다. 규칙의 `go list` 패턴이 어느 패키지에도 맞지 않으면 에러입니다.
+`go list` runs with the build flags of `args`.
 
-고르는 대상은 검사의 대상 중 바뀐 패키지, 규칙이 고른 패키지, `always` 의 합입니다. 그 후 통과 기록과 묶음 나누기를 적용합니다. 바뀐 패키지에 의존하는 패키지는 고르지 않습니다. `reason` 에 범위와 고른 수, 모든 대상인 경우 그 파일(앞의 3개와 나머지 수)을 적습니다.
+A file that belongs to no package (`go.mod`, `go.sum`, nested modules, files outside the module and so on), or to a package that is not a target of the check, follows the first matching rule of `changed.files`. If one such file matches no rule, every target runs. It is an error if a `go list` pattern of a matching rule matches no package.
+
+The selected targets are those of the changed packages, those the rules pick and those of `always`. Pass records and grouping then apply. Packages that depend on a changed package are not selected. `reason` gives the scope and the numbers selected, or, when every target runs, the first 3 files that caused it and how many more.
 
 ## Groups
 
@@ -172,7 +175,7 @@ The test log does not list the following. For a package whose result depends on 
 
 A file with an unknown field is an error.
 
-`devflow build` 의 결과와 `build` 필드가 생겨 계획과 결과의 `version` 은 `3` 입니다.
+The plan and result formats are version `3`: they have the `build` fields of `devflow build`.
 
 ### Plan
 
@@ -202,7 +205,7 @@ A file with an unknown field is an error.
 
 `recorded` lists the targets skipped because of a pass record. `record` holds the names of environment variables only. The `hash` of a target that is never recorded is `""`. `estimate_seconds` is the expected run time in seconds.
 
-`build` 는 `devflow build` 가 빌드할 `go list` 패턴입니다. `changed` 는 검사의 `packages`, `all` 은 `[]` 입니다.
+`build` holds the `go list` patterns that `devflow build` builds: the `packages` of the check with `changed`, `[]` with `all`.
 
 ### Result
 
@@ -223,7 +226,7 @@ A file with an unknown field is an error.
 
 `not_recorded` says why the pass is not recorded, or is `""`. It names repository-relative paths and variable names only. `started_at` is when `run` started.
 
-`devflow build` 의 결과는 `group` 이 `""`, `targets` 가 `[]` 이고 `build` 가 `pass` 또는 `fail` 입니다. `run` 의 결과는 `build` 가 `""` 입니다. `record` 는 빌드 결과를 기록하지 않습니다.
+The result of `devflow build` has `group` `""`, `targets` `[]` and `build` `pass` or `fail`. The result of `run` has `build` `""`. `record` does not record build results.
 
 `result` is `pass` or `fail`. A package without test files is `pass`, a build failure is `fail`. A target without a result is left out. `error` says why `go test` failed when no target failed or is missing.
 

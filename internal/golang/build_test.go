@@ -48,7 +48,7 @@ func TestListUnreadableDirectory(t *testing.T) {
 		t.Skip("the directory is readable to this user")
 	}
 	for name, call := range map[string]func() error{
-		"List":     func() error { _, err := List(dir, []string{"./..."}, io.Discard); return err },
+		"List":     func() error { _, err := List(dir, nil, []string{"./..."}, io.Discard); return err },
 		"Packages": func() error { _, err := Packages(dir, nil, []string{"./..."}, io.Discard); return err },
 		"Build":    func() error { _, err := Build(dir, []string{"./..."}, nil, io.Discard, io.Discard); return err },
 	} {
@@ -60,7 +60,7 @@ func TestListUnreadableDirectory(t *testing.T) {
 
 func TestListKeepsBrokenPackages(t *testing.T) {
 	dir := module(t, map[string]string{"a/a.go": "package a\n", "b/b.go": "broken\n"})
-	got, err := List(dir, []string{"./..."}, io.Discard)
+	got, err := List(dir, nil, []string{"./..."}, io.Discard)
 	if err != nil || !slices.Equal(got, []string{"example.com/m/a", "example.com/m/b"}) {
 		t.Fatalf("got %v, %v", got, err)
 	}
