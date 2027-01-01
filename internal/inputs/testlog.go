@@ -32,9 +32,10 @@ const logHeader = "# test log\n"
 // maxViolations bounds the reasons listed for one target.
 const maxViolations = 5
 
-// CheckLog reads the test log of a target. It returns why the target cannot be
-// recorded, or "" if the hash covers everything the log lists.
-func (s *Set) CheckLog(name, path string) string {
+// CheckLog reads the test log of a target that ran with temp as its temporary
+// directory. It returns why the target cannot be recorded, or "" if the hash
+// covers everything the log lists.
+func (s *Set) CheckLog(name, path, temp string) string {
 	t := s.Targets[name]
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -49,6 +50,7 @@ func (s *Set) CheckLog(name, path string) string {
 			violations = append(violations, v)
 		}
 	}
+	temp = resolve(temp)
 	pwd := t.Dir
 	for line := range strings.SplitSeq(string(data[len(logHeader):]), "\n") {
 		if line == "" {
@@ -63,6 +65,13 @@ func (s *Set) CheckLog(name, path string) string {
 		if !filepath.IsAbs(full) {
 			full = pwd + string(filepath.Separator) + arg
 		}
+		// The log starts at m.Run: a directory changed before it is not
+		// logged, and then a relative name is not found in the package.
+		lost := false
+		if pwd == t.Dir && !filepath.IsAbs(arg) && (op == "open" || op == "stat") {
+			_, err := os.Stat(full)
+			lost = errors.Is(err, os.ErrNotExist)
+		}
 		switch op {
 		case "getenv":
 			if !slices.Contains(s.env, arg) {
@@ -74,7 +83,11 @@ func (s *Set) CheckLog(name, path string) string {
 			// Both the name and what it links to must be covered.
 			clean := filepath.Clean(full)
 			for _, p := range []string{filepath.Join(resolve(filepath.Dir(clean)), filepath.Base(clean)), resolve(full)} {
-				if v := s.violation(t, op, p); v != "" {
+				v := s.violation(t, op, p, temp)
+				if v == "" && lost {
+					v = missingFile(t, p)
+				}
+				if v != "" {
 					add(v)
 					break
 				}
@@ -91,7 +104,7 @@ func (s *Set) CheckLog(name, path string) string {
 
 // violation says why an access of path is not covered, or returns "". It names
 // paths inside the repository only.
-func (s *Set) violation(t *Target, op, path string) string {
+func (s *Set) violation(t *Target, op, path, temp string) string {
 	below := func(dir string) bool { return within(path, dir) }
 	// t.files may be outside the repository: a module replaced by a local path.
 	if path == os.DevNull || t.files[path] || slices.ContainsFunc(s.toolchain, below) {
@@ -99,7 +112,7 @@ func (s *Set) violation(t *Target, op, path string) string {
 	}
 	// The repository comes first: it may be below a temporary directory.
 	if !within(path, t.root) {
-		if slices.ContainsFunc(s.temp, below) {
+		if below(temp) {
 			return ""
 		}
 		return "reads a path outside the repository"
@@ -115,9 +128,18 @@ func (s *Set) violation(t *Target, op, path string) string {
 	info, err := os.Stat(path)
 	switch {
 	case err != nil:
-		return "looks for a missing file " + rel
+		return missingFile(t, path)
 	case info.IsDir() && op == "open":
 		return "lists directory " + rel
 	}
 	return "reads " + rel + ", which is not hashed"
+}
+
+// missingFile is the reason for a file that is not there.
+func missingFile(t *Target, path string) string {
+	rel, err := filepath.Rel(t.root, path)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "looks for a missing file"
+	}
+	return "looks for a missing file " + filepath.ToSlash(rel)
 }

@@ -20,8 +20,11 @@ const Version = 1
 // TTL is how long a recorded pass counts.
 const TTL = 7 * 24 * time.Hour
 
-// Expired reports whether the entry no longer counts at now.
-func (e Entry) Expired(now time.Time) bool { return now.Sub(e.PassedAt) >= TTL }
+// Expired reports whether the entry does not count at now: it is too old, or
+// dated after now.
+func (e Entry) Expired(now time.Time) bool {
+	return now.Sub(e.PassedAt) >= TTL || e.PassedAt.After(now)
+}
 
 // File is the record of one check, stored at <dir>/<check>.json.
 type File struct {

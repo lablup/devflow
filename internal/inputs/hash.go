@@ -49,8 +49,8 @@ type Set struct {
 	Targets map[string]*Target
 
 	env []string // names that tests may read
-	// Content below these directories does not need to be hashed.
-	toolchain, temp []string
+	// toolchain are directories whose content does not need to be hashed.
+	toolchain []string
 }
 
 // hashedEnv are the `go env` values that affect a build or a test.
@@ -66,7 +66,7 @@ func Compute(r Request, stderr io.Writer) (*Set, error) {
 	if err != nil {
 		return nil, err
 	}
-	env, err := goEnv(r.Dir, append([]string{"GOROOT", "GOMODCACHE", "GOTMPDIR", "GOMOD", "GOWORK"}, hashedEnv...))
+	env, err := goEnv(r.Dir, append([]string{"GOROOT", "GOMODCACHE", "GOMOD", "GOWORK"}, hashedEnv...))
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +87,6 @@ func Compute(r Request, stderr io.Writer) (*Set, error) {
 		Targets:   map[string]*Target{},
 		env:       slices.Concat(r.Record.Env, []string{"TMPDIR", "GOTMPDIR", "PWD", "GODEBUG"}),
 		toolchain: resolveAll(env["GOROOT"], env["GOMODCACHE"]),
-		temp:      resolveAll(os.TempDir(), env["GOTMPDIR"]),
 	}
 	modcache := resolve(env["GOMODCACHE"])
 	for _, name := range r.Targets {
@@ -96,7 +95,7 @@ func Compute(r Request, stderr io.Writer) (*Set, error) {
 			return nil, err
 		}
 		if flags.unknown != "" {
-			t.Hash, t.Unknown = "", flags.unknown+" reads files that are not hashed"
+			t.Hash, t.Unknown = "", flags.unknown+" may read files that are not hashed"
 		}
 		set.Targets[name] = t
 	}
@@ -192,6 +191,8 @@ func (h *hasher) common(r Request, env map[string]string) (string, error) {
 	for _, name := range hashedEnv {
 		d.add("goenv", name, env[name])
 	}
+	d.add("allow_skips", fmt.Sprint(len(r.Record.AllowSkips)))
+	d.add(r.Record.AllowSkips...)
 	d.add("args", fmt.Sprint(len(r.Args)))
 	d.add(r.Args...)
 	for _, name := range append([]string{"GODEBUG"}, r.Record.Env...) {
@@ -243,7 +244,7 @@ func (h *hasher) target(name string, packages map[string]*pkg, common string, en
 		top = main
 	}
 
-	paths := map[string]bool{}
+	paths, versions := map[string]bool{}, map[string]bool{}
 	module := func(gomod string) {
 		if gomod != "" {
 			paths[gomod] = true
@@ -280,6 +281,9 @@ func (h *hasher) target(name string, packages map[string]*pkg, common string, en
 		}
 		dir := resolve(p.Dir)
 		if !p.local(within(dir, h.root) && !within(dir, modcache)) {
+			// go.sum may not change with the selected version: another
+			// module of a workspace can raise it.
+			versions[p.version()] = true
 			continue
 		}
 		files := p.files()
@@ -302,6 +306,8 @@ func (h *hasher) target(name string, packages map[string]*pkg, common string, en
 
 	d := newDigest()
 	d.add(common, name)
+	d.add("modules", fmt.Sprint(len(versions)))
+	d.add(sortedKeys(versions)...)
 	err := h.hashTarget(t, d, paths)
 	switch {
 	case errors.Is(err, errUnknown):
@@ -375,11 +381,16 @@ func (h *hasher) recordFiles(patterns []string) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("record file pattern %q: %w", pattern, err)
 		}
+		matched := false
 		for _, m := range matches {
 			path := filepath.Join(h.root, filepath.FromSlash(m))
-			if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
 				paths = append(paths, path)
+				matched = true
 			}
+		}
+		if !matched {
+			return nil, fmt.Errorf("no files match record file pattern %q", pattern)
 		}
 	}
 	return paths, nil

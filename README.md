@@ -2,7 +2,7 @@
 
 Shared checks for Go repositories.
 
-`devflow plan` 은 check 의 대상을 묶음으로 나누고, `devflow run` 은 묶음 하나를 실행하고, `devflow gate` 는 결과를 계획과 비교합니다. `devflow record` 가 저장한 통과 기록이 있는 대상은 다음 계획에서 빠집니다.
+`devflow plan` splits the targets of a check into groups, `devflow run` runs one group, and `devflow gate` compares the results with the plan. Targets with a pass record saved by `devflow record` are left out of the next plan.
 
 ## Install
 
@@ -44,11 +44,11 @@ checks:
 | `checks.<name>.dir` | no | module directory. Default `.`, inside the repository |
 | `checks.<name>.packages` | no | `go list` patterns, each matching at least one package. Default `["./..."]` |
 | `checks.<name>.args` | no | arguments added to `go test` |
-| `checks.<name>.always` | no | `go list` 패턴 목록. 맞는 대상은 늘 실행하고 기록하지 않습니다. 맞는 패키지가 없는 패턴은 에러입니다 |
-| `checks.<name>.record.env` | no | 환경 변수 이름. 값이 해시에 들어갑니다 |
-| `checks.<name>.record.files` | no | 저장소 루트 기준 파일 glob(`*` 는 디렉터리 하나 안에서만 맞습니다). 맞는 파일의 경로와 내용이 해시에 들어갑니다 |
-| `checks.<name>.record.tools` | no | 도구 이름마다 버전을 출력하는 명령(문자열 목록). 저장소 루트에서 실행하고 출력이 해시에 들어갑니다. 명령이 실패하면 에러입니다 |
-| `checks.<name>.record.allow_skips` | no | 건너뛰어도 기록할 테스트(`<import path>.<테스트 이름>`, subtest 는 `TestA/sub`) |
+| `checks.<name>.always` | no | `go list` patterns. Matching targets always run and are never recorded. A pattern matching no package is an error |
+| `checks.<name>.record.env` | no | environment variable names. Their values are hashed |
+| `checks.<name>.record.files` | no | globs of files relative to the repository root; `*` stays within one directory. The paths and content are hashed. A glob matching no regular file is an error |
+| `checks.<name>.record.tools` | no | for each tool name, the command (list of strings) that prints its version. It runs at the repository root and its output is hashed. A failing command is an error |
+| `checks.<name>.record.allow_skips` | no | tests that may be skipped in a recorded pass, as `<import path>.<test name>`; a subtest is `TestA/sub` |
 
 Unknown keys, duplicate keys and invalid types or values are all reported as `.devflow.yaml:line:column: message`. The location of a YAML syntax error is approximate.
 
@@ -64,12 +64,12 @@ devflow record --plan <file> --results <dir> --records <dir>
 ```
 
 - `--config-ref`: reads `.devflow.yaml` of that ref. A pull request gives its merge base. A missing ref is an error; only if the ref has no file is the working tree file read, with a notice on stderr.
-- `plan`: 통과한 지 7일이 안 된 같은 해시의 기록이 `--records` 에 있는 대상은 `recorded` 에 넣고, 나머지를 묶음 하나(`1`)에 넣습니다. `--all` 은 모든 기록을 무시합니다.
-- `--input`: 결과가 의존하는 값(DB 이미지 등)을 해시에 넣습니다. 계획에 적히므로 비밀 값은 넣지 않습니다.
-- `run`: `.devflow.yaml` 을 읽지 않고 계획대로 실행합니다. 계획의 commit 이 checkout 되어 있어야 합니다. `go test` 출력은 stdout 에 나오고, 끝에 기록하지 않는 대상과 이유가 대상마다 한 줄씩 나옵니다. 실패한 경우 결과 파일을 쓴 후 1 로 끝납니다. `go test` 에는 `-count=1` 과 `-exec` 를 더합니다.
+- `plan`: puts targets with a record of the same hash that passed less than 7 days ago in `recorded` and the rest in one group (`1`). `--all` ignores every record.
+- `--input`: hashes a value the results depend on, such as a database image. It is written into the plan, so do not give secrets.
+- `run`: runs what the plan says without reading `.devflow.yaml`. The commit of the plan must be checked out. The `go test` output goes to stdout, followed by one line per target that is not recorded, with the reason. On failure it writes the result file, then exits 1. It adds `-count=1` and `-exec` to `go test`, and gives the tests a temporary directory of their own, removed afterwards.
 - `gate`: passes only if every planned target has exactly one `pass` result and no result has an `error`. It reads every `*.json` below the results directory. A plan without groups passes without results.
-- `record`: 통과했고 `not_recorded` 가 빈 대상의 해시를 `<dir>/<check>.json` 에 저장하고, 실패한 대상의 해시는 삭제하고, 7일이 지난 항목을 지웁니다. 통과한 모든 대상의 `timings` 를 갱신합니다. `error` 가 있는 결과에서는 해시를 저장하지 않습니다. 결과의 check 나 commit 이 계획과 다르면 에러입니다.
-- `record` 는 기본 브랜치에서만 실행합니다.
+- `record`: saves in `<dir>/<check>.json` the hash of each target that passed with an empty `not_recorded`, dated at the start of its run. It removes the hashes of planned targets that failed or have no result, and entries older than 7 days or dated in the future. It updates the `timings` of every passed target. A result with an `error` saves no hash. A result of another check or commit is an error.
+- Run `record` on the default branch only.
 
 | Exit code | Meaning |
 |---|---|
@@ -77,39 +77,48 @@ devflow record --plan <file> --results <dir> --records <dir>
 | 1 | check failed |
 | 2 | usage, configuration or input error |
 
-## 통과 기록
+## Pass records
 
-### 해시
+### Storing
 
-대상마다 아래 내용의 sha256 입니다. 수정 시각과 절대 경로는 넣지 않습니다.
+Save the records from the default branch only. Each run saves the whole directory under a new cache key, and a run restores the most recent one. A fixed key would not save removals.
 
-- 대상 패키지의 소스, 테스트, embed 파일과 `testdata` 전체의 상대 경로와 내용
-- 의존 패키지(테스트 의존 포함) 중 모듈 안이거나 로컬 경로로 `replace` 한 것의 소스와 embed 파일
+A record file of another format version is read as empty, with a notice on stderr.
+
+### Hash
+
+The sha256, per target, of the following. Modification times and absolute paths are left out.
+
+- relative paths and content of the sources, tests, embedded files and the whole `testdata` of the package
+- sources and embedded files of dependencies, including those of tests, that are in the module or replaced by a local path
+- module path and version, with replacements, of the other dependencies
 - `go.mod`, `go.sum`, `go.work`, `go.work.sum`, `vendor/modules.txt`, `default.pgo`
-- devflow 버전(알 수 없거나 수정된 빌드는 실행 파일의 해시), Go 버전과 빌드에 영향을 주는 `go env` 값, `GODEBUG`
-- `args`, `record` 의 환경 변수 값, 파일, 도구 출력, `--input` 값
+- devflow version (the digest of the executable for an unknown or modified build), Go version, the `go env` values that affect a build, `GODEBUG`
+- `args`, the values of the `record` variables, files, tool outputs, `allow_skips` and `--input` values
 
-### 기록하지 않는 대상
+### Targets not recorded
 
-입력을 모두 알 수 없는 대상은 기록하지 않습니다.
+A target whose inputs cannot all be known is not recorded.
 
-- `always` 에 맞는 대상
-- 해시를 만들 수 없는 대상: 로드할 수 없는 패키지나 의존, 디렉터리를 가리키는 `testdata` 의 symlink, `-overlay`, `-modfile`, `-toolexec`, `-pgo=<파일>`
-- 실패한 대상, 실행 전에 다시 계산한 해시가 계획과 다른 대상
-- `allow_skips` 에 없는 건너뛴 테스트가 있는 대상
-- 테스트 로그를 얻지 못한 대상: `args` 나 `GOFLAGS` 의 `-exec`, `-c`, 다른 OS 나 아키텍처 대상, Windows, `m.Run` 을 호출하지 않는 `TestMain`
-- `record.env` 에 없는 환경 변수를 읽은 대상. `TMPDIR`, `GOTMPDIR`, `PWD`, `GODEBUG` 는 예외입니다
-- 해시에 든 파일, 자기 `testdata`, GOROOT, 모듈 캐시, 임시 디렉터리 밖의 경로를 읽은 대상. 디렉터리 목록 읽기와 없는 파일 확인도 같습니다
+- targets matching `always`
+- targets that cannot be hashed: a package or dependency that does not load, a symbolic link to a directory in `testdata`, `-overlay`, `-modfile`, `-toolexec`, `-pgo=<file>`, a `GOFLAGS` that cannot be split
+- failed targets, and targets whose hash before the run differs from the plan
+- targets with a skipped test that is not in `allow_skips`
+- targets without a test log: `-exec` in `args` or `GOFLAGS`, `-c`, another OS or architecture, Windows, a `TestMain` that does not call `m.Run`
+- targets that read an environment variable not in `record.env`, other than `TMPDIR`, `GOTMPDIR`, `PWD` and `GODEBUG`
+- targets that read a path outside the hashed files, their own `testdata`, GOROOT, the module cache and the temporary directory of the run. Listing a directory and looking for a missing file count as reads
 
-### 확인하지 못하는 입력
+### Inputs that are not seen
 
-아래 입력은 테스트 로그에 남지 않습니다. 결과가 여기에 의존하는 패키지는 `record.env`, `record.files`, `record.tools` 에 적거나 `always` 에 넣습니다.
+The test log does not list the following. For a package whose result depends on one, use `record.env`, `record.files`, `record.tools` or `always`.
 
-- `m.Run` 이전에 읽는 것: 패키지 변수 초기화, `init`, `TestMain` 의 앞부분
-- 테스트가 실행한 다른 프로세스가 읽는 것
-- `os.Environ`, `syscall`, cgo 로 읽는 것
-- 네트워크와 DB 의 상태, 현재 시각
-- cgo 와 asm 이 패키지 디렉터리 밖에서 include 하는 파일, 시스템 라이브러리, C 컴파일러 버전
+- reads before `m.Run`: package variables, `init`, the start of `TestMain`
+- a directory changed before `m.Run`, when the same relative path exists in the package directory
+- reads of other processes that a test starts
+- reads through `os.Environ`, `syscall` or cgo
+- repository files read through a symbolic link in the temporary directory that is removed during the run
+- the state of the network and databases, the current time
+- files that cgo or asm include from outside the package directory, system libraries, the C compiler version
 
 ## JSON formats
 
@@ -140,7 +149,7 @@ A file with an unknown field is an error.
 }
 ```
 
-`recorded` 는 통과 기록 때문에 뺀 대상입니다. `record` 에는 환경 변수의 이름만 적습니다. 기록하지 않는 대상의 `hash` 는 `""` 입니다. `estimate_seconds` 는 아직 0 입니다.
+`recorded` lists the targets skipped because of a pass record. `record` holds the names of environment variables only. The `hash` of a target that is never recorded is `""`. `estimate_seconds` is still 0.
 
 ### Result
 
@@ -150,6 +159,7 @@ A file with an unknown field is an error.
   "check": "unit",
   "commit": "<commit>",
   "group": "1",
+  "started_at": "2027-01-01T00:00:00Z",
   "targets": [
     {"name": "example.com/example/calc", "result": "pass", "seconds": 0.2, "failed_tests": [], "skipped_tests": [], "not_recorded": ""}
   ],
@@ -157,7 +167,7 @@ A file with an unknown field is an error.
 }
 ```
 
-`not_recorded` 는 기록하지 않는 이유이고, 기록할 수 있으면 `""` 입니다. 이유에는 저장소 상대 경로와 변수 이름만 적습니다.
+`not_recorded` says why the pass is not recorded, or is `""`. It names repository-relative paths and variable names only. `started_at` is when `run` started.
 
 `result` is `pass` or `fail`. A package without test files is `pass`, a build failure is `fail`. A target without a result is left out. `error` says why `go test` failed when no target failed or is missing.
 
@@ -171,5 +181,3 @@ A file with an unknown field is an error.
   "timings": {"example.com/example/calc": 0.2}
 }
 ```
-
-형식 버전이 다른 기록 파일은 빈 기록으로 보고 stderr 로 알립니다.

@@ -45,6 +45,7 @@ func runCommand(e env, args []string) error {
 	for i, t := range group.Targets {
 		names[i] = t.Name
 	}
+	started := e.now().UTC()
 	// Hashed before the tests run, which may change files.
 	var hashed []string
 	planned := map[string]string{}
@@ -68,6 +69,13 @@ func runCommand(e env, args []string) error {
 		return err
 	}
 	defer os.RemoveAll(logDir)
+	// The tests may read their temporary directory only. The name is short
+	// because the paths of unix sockets are limited.
+	tempDir, err := os.MkdirTemp("", "df")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tempDir)
 	// A cached result would report the time of an earlier run.
 	flags := []string{"-count=1"}
 	canLog, err := inputs.CanLog(dir, p.Args)
@@ -75,7 +83,7 @@ func runCommand(e env, args []string) error {
 		return err
 	}
 	if canLog {
-		wrap, err := execFlag(logDir)
+		wrap, err := execFlag(logDir, tempDir)
 		if err != nil {
 			return err
 		}
@@ -86,7 +94,7 @@ func runCommand(e env, args []string) error {
 		return err
 	}
 	for i := range targets {
-		targets[i].NotRecorded = notRecorded(targets[i], planned[targets[i].Name], set, p.Record.AllowSkips, logDir)
+		targets[i].NotRecorded = notRecorded(targets[i], planned[targets[i].Name], set, p.Record.AllowSkips, logDir, tempDir)
 	}
 	failed := len(targets) != len(names)
 	for _, t := range targets {
@@ -98,12 +106,13 @@ func runCommand(e env, args []string) error {
 		unexplained = failure
 	}
 	err = jsonfile.Write(e.path(*out), result.File{
-		Version: result.Version,
-		Check:   p.Check,
-		Commit:  repo.commit,
-		Group:   group.Name,
-		Targets: targets,
-		Error:   unexplained,
+		Version:   result.Version,
+		Check:     p.Check,
+		Commit:    repo.commit,
+		Group:     group.Name,
+		StartedAt: started,
+		Targets:   targets,
+		Error:     unexplained,
 	})
 	if err != nil {
 		return err
@@ -123,7 +132,7 @@ func runCommand(e env, args []string) error {
 }
 
 // notRecorded says why the pass of a target cannot be recorded, or returns "".
-func notRecorded(t result.Target, hash string, set *inputs.Set, allowSkips []string, logDir string) string {
+func notRecorded(t result.Target, hash string, set *inputs.Set, allowSkips []string, logDir, tempDir string) string {
 	switch {
 	case t.Result != result.Pass:
 		return "the target failed"
@@ -146,5 +155,5 @@ func notRecorded(t result.Target, hash string, set *inputs.Set, allowSkips []str
 	if !now.HasTests {
 		return ""
 	}
-	return set.CheckLog(t.Name, inputs.LogPath(logDir, now.Dir))
+	return set.CheckLog(t.Name, inputs.LogPath(logDir, now.Dir), tempDir)
 }

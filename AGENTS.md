@@ -13,7 +13,7 @@ Check tooling shared by repositories. Usage and formats are in `README.md`.
 | `internal/result/` | result format |
 | `internal/gate/` | compares the plan with the results |
 | `internal/record/` | pass record format |
-| `internal/inputs/` | 대상의 해시, 테스트 로그 검사 |
+| `internal/inputs/` | target hashes, test log checks |
 | `internal/golang/` | `go list`, `go test -json` |
 | `internal/gitrepo/` | git reads |
 | `internal/jsonfile/` | JSON file reads and writes |
@@ -28,8 +28,8 @@ Check tooling shared by repositories. Usage and formats are in `README.md`.
 - Empty lists in JSON are `[]`, not `null`.
 - `run` takes its settings from the plan only.
 - `gate` does not pass a target it could not verify.
-- 입력을 모두 알 수 없는 대상은 기록하지 않습니다. 기록하지 않는 경우를 바꾸면 `README.md` 의 "통과 기록" 절을 고칩니다.
-- 환경 변수의 값은 해시에만 넣고 출력, 로그, JSON 에 적지 않습니다.
+- A target whose inputs cannot all be known is not recorded. A change to when a target is not recorded updates "Pass records" in `README.md`.
+- Values of environment variables go into hashes only, never into output, logs or JSON.
 - Write code, comments, error messages, commits and pull requests in concise English.
 - Pin external actions to a commit.
 - The required CI check is named `ci`.

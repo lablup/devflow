@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/lablup/devflow/internal/jsonfile"
 )
@@ -22,11 +23,13 @@ const (
 
 // File is the output of `devflow run`.
 type File struct {
-	Version int      `json:"version"`
-	Check   string   `json:"check"`
-	Commit  string   `json:"commit"`
-	Group   string   `json:"group"`
-	Targets []Target `json:"targets"`
+	Version int    `json:"version"`
+	Check   string `json:"check"`
+	Commit  string `json:"commit"`
+	Group   string `json:"group"`
+	// StartedAt is when the run started.
+	StartedAt time.Time `json:"started_at"`
+	Targets   []Target  `json:"targets"`
 	// Error is why the run failed when no target did. It is empty otherwise.
 	Error string `json:"error"`
 }

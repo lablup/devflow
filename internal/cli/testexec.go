@@ -15,10 +15,10 @@ import (
 const testExec = "test-exec"
 
 // testExecCommand replaces itself with the test binary, asking it to write the
-// test log of the package it runs in.
+// test log of the package it runs in and giving it its own temporary directory.
 func testExecCommand(_ env, args []string) error {
-	if len(args) < 2 {
-		return errors.New("usage: devflow test-exec <log directory> <test binary> [args]")
+	if len(args) < 3 {
+		return errors.New("usage: devflow test-exec <log directory> <temporary directory> <test binary> [args]")
 	}
 	// go test runs it in the package directory.
 	dir, err := os.Getwd()
@@ -26,16 +26,22 @@ func testExecCommand(_ env, args []string) error {
 		return err
 	}
 	logFlag := "-test.testlogfile=" + inputs.LogPath(args[0], dir)
-	return syscall.Exec(args[1], slices.Concat([]string{args[1], logFlag}, args[2:]), os.Environ())
+	// testing.T.TempDir prefers GOTMPDIR.
+	for _, name := range []string{"TMPDIR", "GOTMPDIR"} {
+		if err := os.Setenv(name, args[1]); err != nil {
+			return err
+		}
+	}
+	return syscall.Exec(args[2], slices.Concat([]string{args[2], logFlag}, args[3:]), os.Environ())
 }
 
 // execFlag is the `go test` flag that wraps test binaries with testExec.
-func execFlag(logDir string) (string, error) {
+func execFlag(logDir, tempDir string) (string, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return "", err
 	}
-	words := []string{self, testExec, logDir}
+	words := []string{self, testExec, logDir, tempDir}
 	for i, w := range words {
 		quote := "'"
 		if strings.Contains(w, quote) {

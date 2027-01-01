@@ -10,6 +10,14 @@ import (
 	"strings"
 )
 
+type module struct {
+	Path    string
+	Version string
+	Main    bool
+	GoMod   string
+	Replace *module
+}
+
 // pkg is a package as reported by `go list`.
 type pkg struct {
 	ImportPath string
@@ -17,11 +25,7 @@ type pkg struct {
 	ForTest    string
 	Standard   bool
 	Deps       []string
-	Module     *struct {
-		Main    bool
-		GoMod   string
-		Replace *struct{ Version string }
-	}
+	Module     *module
 	Error      *struct{ Err string }
 	DepsErrors []*struct{ Err string }
 
@@ -54,6 +58,15 @@ func (p *pkg) testFiles() []string {
 func (p *pkg) local(inRepo bool) bool {
 	m := p.Module
 	return inRepo || m == nil || m.Main || (m.Replace != nil && m.Replace.Version == "")
+}
+
+// version names the module of the package and what replaces it.
+func (p *pkg) version() string {
+	v := p.Module.Path + "@" + p.Module.Version
+	if r := p.Module.Replace; r != nil {
+		v += " => " + r.Path + "@" + r.Version
+	}
+	return v
 }
 
 // goJSON runs a go command and passes its JSON values to read.
@@ -99,7 +112,11 @@ type flags struct {
 // parseFlags reads the build flags of GOFLAGS and the `go test` arguments.
 func parseFlags(goflags string, args []string) flags {
 	var f flags
-	all := slices.Concat(strings.Fields(goflags), args)
+	fields, ok := splitQuoted(goflags)
+	if !ok {
+		return flags{unknown: "an unreadable GOFLAGS", exec: true}
+	}
+	all := slices.Concat(fields, args)
 	for i := 0; i < len(all); i++ {
 		if all[i] == "-args" || all[i] == "--args" {
 			break
@@ -127,4 +144,30 @@ func parseFlags(goflags string, args []string) flags {
 		}
 	}
 	return f
+}
+
+// splitQuoted splits GOFLAGS the way the go command does: fields are separated
+// by white space, and a field starting with a quote ends at the same quote.
+func splitQuoted(s string) ([]string, bool) {
+	const space = " \t\n\r"
+	var fields []string
+	for {
+		s = strings.TrimLeft(s, space)
+		if s == "" {
+			return fields, true
+		}
+		if quote := s[0]; quote == '\'' || quote == '"' {
+			field, rest, ok := strings.Cut(s[1:], string(quote))
+			if !ok {
+				return nil, false
+			}
+			fields, s = append(fields, field), rest
+			continue
+		}
+		end := strings.IndexAny(s, space)
+		if end < 0 {
+			end = len(s)
+		}
+		fields, s = append(fields, s[:end]), s[end:]
+	}
 }

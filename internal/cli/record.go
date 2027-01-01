@@ -44,13 +44,14 @@ func recordCommand(e env, args []string) error {
 		}
 	}
 	now := e.now().UTC()
-	failed := map[string]bool{}
+	failed, reported := map[string]bool{}, map[string]bool{}
 	for _, file := range files {
 		for _, t := range file.Targets {
 			hash, planned := hashes[t.Name]
 			if !planned {
 				continue
 			}
+			reported[t.Name] = true
 			if t.Result != result.Pass || len(t.FailedTests) > 0 {
 				failed[hash] = true
 				continue
@@ -58,8 +59,14 @@ func recordCommand(e env, args []string) error {
 			f.Timings[t.Name] = t.Seconds
 			// A run that failed as a whole proves no pass.
 			if hash != "" && t.NotRecorded == "" && file.Error == "" {
-				f.Entries[hash] = record.Entry{Target: t.Name, PassedAt: now, Commit: p.Commit}
+				f.Entries[hash] = record.Entry{Target: t.Name, PassedAt: file.StartedAt, Commit: p.Commit}
 			}
+		}
+	}
+	// A planned target without a result did not pass.
+	for name, hash := range hashes {
+		if !reported[name] {
+			failed[hash] = true
 		}
 	}
 	maps.DeleteFunc(f.Entries, func(hash string, entry record.Entry) bool {
