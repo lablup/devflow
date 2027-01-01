@@ -35,7 +35,7 @@ jobs:
 | Input | Default | Content |
 |---|---|---|
 | `check` | required | check name in `.devflow.yaml` |
-| `prepare` | none | command run before planning, testing and compiling |
+| `prepare` | none | command run before planning, testing, building and compiling |
 | `fetch-depth` | `1` | depth of the checkout, `0` for the full history |
 | `test-command` | `devflow run ...` | command that runs one group and writes the `DEVFLOW_RESULT` file |
 | `verify-command` | none | command that checks the results after the gate passed. The gate job fails if it does |

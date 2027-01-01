@@ -9,7 +9,7 @@ on:
         type: string
         required: true
       prepare:
-        description: Command run before planning, testing and compiling
+        description: Command run before planning, testing, building and compiling
         type: string
         default: ""
       fetch-depth:

@@ -1,12 +1,14 @@
 # devflow
 
-Shared checks for Go repositories.
+Shared checks for Go and Node repositories.
 
 The golangci-lint plugin that finds changes of global state in tests is described in [`lint/README.md`](lint/README.md).
 
 `devflow plan` splits the targets of a check into groups, `devflow run` runs one group, and `devflow gate` compares the results with the plan. Targets with a pass record saved by `devflow record` are left out of the next plan. With the scope of changed files ("Changed scope"), `devflow build` builds every package.
 
 The reusable workflow that Go repositories call is described in [`docs/go-workflow.md`](docs/go-workflow.md).
+
+The reusable workflow that Node repositories call is described in [`docs/node-workflow.md`](docs/node-workflow.md).
 
 ## Install
 
@@ -52,7 +54,7 @@ checks:
 | `repo.merge_bases` | no | list of strings |
 | `repo.required_checks` | no | list of strings |
 | `checks.<name>` | no | a check. The name starts with a letter or digit and has up to 100 letters, digits, `.`, `_` or `-`. Names cannot differ only in case |
-| `checks.<name>.kind` | yes | `go` |
+| `checks.<name>.kind` | yes | `go` or `node` |
 | `checks.<name>.dir` | no | module directory. Default `.`, inside the repository |
 | `checks.<name>.packages` | no | `go list` patterns, each matching at least one package. Default `["./..."]` |
 | `checks.<name>.args` | no | arguments added to `go test` |
@@ -66,6 +68,34 @@ checks:
 | `checks.<name>.changed.files[].run` | yes | `all` (every target), `none` or a list of `go list` patterns, at least one, without `all` and `none` |
 | `checks.<name>.split.max_groups` | no | largest number of groups, an integer of 1 or more. Default `4` |
 | `checks.<name>.split.target_minutes` | no | run time a group aims at, in minutes, more than 0. Default `7` |
+
+### Node checks
+
+A `kind: node` check takes `dir`, `changed.files` and the keys below. A key of the other kind is an error. It needs `commands` or `vitest`.
+
+```yaml
+checks:
+  web:
+    kind: node
+    dir: react
+    commands:
+      lint: [pnpm, lint]
+      typecheck: [pnpm, typecheck]
+    vitest:
+      args: [--silent]
+      shards: 2
+    changed:
+      files:
+        - {match: ["docs/**"], run: none}
+```
+
+| Key | Required | Content |
+|---|---|---|
+| `dir` | no | package directory. Default `.` |
+| `commands.<name>` | no | command (list of strings), run in `dir` without a shell. The name follows the rule of check names and cannot be `vitest` |
+| `vitest.args` | no | arguments added to Vitest |
+| `vitest.shards` | no | number of shards of a run of every test, 1 to 256. Default `1`. Vitest fails if it exceeds the number of test files |
+| `changed.files` | no | same format as for Go. `run` is `all` or `none` only |
 
 Unknown keys, duplicate keys and invalid types or values are all reported as `.devflow.yaml:line:column: message`. The location of a YAML syntax error is approximate.
 
@@ -85,7 +115,7 @@ devflow record --plan <file> --results <dir> --records <dir>
 - `plan`: puts targets with a record of the same hash that passed less than 7 days ago in `recorded` and splits the rest into groups ("Groups" below). `--all` ignores the pass records (`entries`) but still uses `timings`.
 - `--scope`: the default `all` is every target. `changed` needs `--base` and keeps the targets of "Changed scope". `--base` is for `changed` only.
 - `--input`: hashes a value the results depend on, such as a database image. It is written into the plan, so do not give secrets.
-- `run`: runs what the plan says without reading `.devflow.yaml`. The commit of the plan must be checked out. The `go test` output goes to stdout, followed by one line per target that is not recorded, with the reason. On failure it writes the result file, then exits 1. It adds `-count=1` and `-exec` to `go test`, and gives the tests a temporary directory of their own, removed afterwards.
+- `run`: runs what the plan says (node: "Node plans and runs") without reading `.devflow.yaml`. The commit of the plan must be checked out. The `go test` output goes to stdout, followed by one line per target that is not recorded, with the reason. On failure it writes the result file, then exits 1. It adds `-count=1` and `-exec` to `go test`, and gives the tests a temporary directory of their own, removed afterwards.
 - `build`: builds the `build` patterns of the plan with `go build`, without reading `.devflow.yaml`, and writes a result file. The commit of the plan must be checked out. A plan with an empty `build` is an error. Nothing that is built is kept (`-o` is the null device).
   Of `args` it uses the build flags before `-args` only (`-race`, `-msan`, `-asan`, `-tags`, `-mod`, `-trimpath`, `-gcflags`, `-ldflags`, `-cover` and so on), not test flags or `-n`. Test files are not compiled, and packages of test files only are skipped.
 - `gate`: passes only if every planned target has exactly one `pass` result and no result has an `error`. A plan with a non-empty `build` also needs exactly one passed build result; with an empty one, a build result fails. It reads every `*.json` below the results directory. A plan without groups and with an empty `build` passes without results.
@@ -105,7 +135,7 @@ The changed files of `plan --scope changed --base <ref>` are the commit differen
 Files of a package:
 
 - the `.go` files directly in its directory, the files `go list` reports as its sources, its embedded files and the files below its `testdata`. A file of several packages belongs to all of them.
-- the files that symbolic links among these lead to, inside the repository, with everything below a linked directory. The package with the link is selected wherever the target is.
+- the files that symbolic links among these lead to, inside the repository, with everything below a linked directory. The package with the link is selected wherever the target is. A file that is only reached through a link also follows `changed.files`, and without a matching rule every target runs.
 - a deleted file also belongs to the packages it belonged to at the merge base. A removed target selects no target, only the build. If the packages of the merge base cannot be listed, every target runs.
 
 `go list` runs with the build flags of `args`.
@@ -113,6 +143,35 @@ Files of a package:
 A file that belongs to no package (`go.mod`, `go.sum`, nested modules, files outside the module and so on), or to a package that is not a target of the check, follows the first matching rule of `changed.files`. If one such file matches no rule, every target runs. It is an error if a `go list` pattern of a matching rule matches no package.
 
 The selected targets are those of the changed packages, those the rules pick and those of `always`. Pass records and grouping then apply. Packages that depend on a changed package are not selected. `reason` gives the scope and the numbers selected, or, when every target runs, the first 3 files that caused it and how many more.
+
+## Node plans and runs
+
+- Each command is a target with its name. Each Vitest shard is a target, `vitest`, or `vitest:<i>/<n>` with several shards.
+- The commands form one group and each shard another, numbered from `1`.
+- Targets have no hash and there are no pass records. `--records` and `--all` have no effect.
+- `run` reads the plan only. A command passes by its exit code.
+- Vitest is `node_modules/.bin/vitest`, looked up from `dir` upwards, run in `dir` with the `default` and `json` reporters.
+- A Vitest target fails on a failed test or a file that cannot be loaded, if Vitest exits with a failure (unhandled errors included), without a report, or if a run of every test finds no test.
+
+### Changed scope of Node checks
+
+Every command always runs. The Vitest tests depend on the changed files; the first matching item applies to a file.
+
+1. Every test: lockfiles, `package.json`, `pnpm-workspace.yaml`, `tsconfig*.json`, Vite and Vitest configurations, `*.config.{js,ts,cjs,mjs,cts,mts}`, files whose name starts with `.` and files below a `__mocks__` directory, at any depth.
+2. The first matching rule of `changed.files`: `all` runs every test, `none` ignores the file.
+3. Every test: a file that is not a JS or TS source, a deleted or renamed file, a symbolic link.
+4. Every test: a file outside `dir`, or of another package inside it (a subdirectory with a `package.json`).
+5. Every test: a file that the Vite or Vitest configuration names in a string literal, and the files that such a file names in turn.
+6. Otherwise `vitest related --run` runs the related tests only (one target, no shards). Finding no related test is a pass.
+
+Without such a source there is no Vitest target.
+
+`vitest related` follows static imports and dynamic imports of a string literal from the test files, `setupFiles` included. It does not follow the following; write a `run: all` rule for them.
+
+- files read only by a dynamic import with a variable
+- sources that tests read with `fs` and the like
+- sources read only by an import with a query, such as `?raw` or `?worker`
+- files that the configuration names only by a computed path or an alias
 
 ## Groups
 
@@ -175,13 +234,26 @@ The test log does not list the following. For a package whose result depends on 
 
 A file with an unknown field is an error.
 
-The plan and result formats are version `3`: they have the `build` fields of `devflow build`.
+The plan and result formats are version `4`.
+
+`node` is set for `kind: node` only; its `args`, `build` and `record` lists are empty.
+
+```json
+"node": {
+  "commands": {"lint": ["pnpm", "lint"]},
+  "vitest": {"args": [], "shards": 1, "related": ["react/src/a.ts"]}
+}
+```
+
+`vitest` is `null` for a check without Vitest. `related` lists the changed sources relative to the repository root; `[]` means every test.
+
+A Vitest target of a result has `tests`, the number of tests that ran. Its `failed_tests` and `skipped_tests` are `<file relative to dir> > <test name>`; a file that failed without a failed test is listed by its name alone.
 
 ### Plan
 
 ```json
 {
-  "version": 3,
+  "version": 4,
   "check": "unit",
   "commit": "<commit>",
   "reason": "1 targets selected, 1 skipped by pass records; 1 groups (estimated 0.00 min in total, target 7 min per group, at most 4 groups)",
@@ -211,7 +283,7 @@ The plan and result formats are version `3`: they have the `build` fields of `de
 
 ```json
 {
-  "version": 3,
+  "version": 4,
   "check": "unit",
   "commit": "<commit>",
   "group": "1",

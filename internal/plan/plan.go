@@ -13,7 +13,7 @@ import (
 )
 
 // Version is the plan format version.
-const Version = 3
+const Version = 4
 
 // Plan is the output of `devflow plan`.
 type Plan struct {
@@ -21,7 +21,7 @@ type Plan struct {
 	Check   string `json:"check"`
 	Commit  string `json:"commit"`
 	Reason  string `json:"reason"`
-	// Kind, Dir and Args are how `devflow run` executes the targets.
+	// Kind, Dir, Args and Node are how `devflow run` executes the targets.
 	Kind string   `json:"kind"`
 	Dir  string   `json:"dir"`
 	Args []string `json:"args"`
@@ -32,6 +32,34 @@ type Plan struct {
 	Groups []Group `json:"groups"`
 	// Recorded lists the targets skipped because of a pass record.
 	Recorded []string `json:"recorded"`
+	// Node is set for the node kind only.
+	Node *Node `json:"node,omitempty"`
+}
+
+// Node is how the targets of a node check run.
+type Node struct {
+	// Commands maps a target name to its command.
+	Commands map[string][]string `json:"commands"`
+	// Vitest is null if the check runs no Vitest tests.
+	Vitest *Vitest `json:"vitest"`
+}
+
+// Vitest is how the Vitest targets run.
+type Vitest struct {
+	Args []string `json:"args"`
+	// Shards is the number of Vitest targets.
+	Shards int `json:"shards"`
+	// Related are the changed sources, relative to the repository root. Only
+	// their tests run. Empty runs every test.
+	Related []string `json:"related"`
+}
+
+// VitestTarget is the name of the target of shard i, of n shards.
+func VitestTarget(i, n int) string {
+	if n == 1 {
+		return config.VitestTarget
+	}
+	return fmt.Sprintf("%s:%d/%d", config.VitestTarget, i, n)
 }
 
 // Record holds the settings of the hashes and of pass records.
@@ -50,7 +78,8 @@ type Group struct {
 	Targets []Target `json:"targets"`
 }
 
-// Target is one unit of a check. For Go it is a package import path.
+// Target is one unit of a check. For Go it is a package import path, for node a
+// command or a Vitest shard.
 type Target struct {
 	Name string `json:"name"`
 	// Hash identifies the inputs. It is empty for a target that is never
@@ -79,8 +108,10 @@ func (p *Plan) validate() error {
 		return fmt.Errorf("invalid check name %q", p.Check)
 	case p.Commit == "":
 		return errors.New("commit is missing")
-	case p.Kind != config.KindGo:
+	case p.Kind != config.KindGo && p.Kind != config.KindNode:
 		return fmt.Errorf("unsupported kind %q", p.Kind)
+	case (p.Kind == config.KindNode) != (p.Node != nil):
+		return errors.New("node must be set for kind node only")
 	case !filepath.IsLocal(p.Dir):
 		return fmt.Errorf("dir %q is not inside the repository", p.Dir)
 	case p.Args == nil:
@@ -106,6 +137,37 @@ func (p *Plan) validate() error {
 				return fmt.Errorf("invalid or duplicate target name %q", t.Name)
 			}
 			targets[t.Name] = true
+		}
+	}
+	if p.Node != nil {
+		return p.Node.validate(targets)
+	}
+	return nil
+}
+
+// validate checks that every target has something to run.
+func (n *Node) validate(targets map[string]bool) error {
+	known := map[string]bool{}
+	for name, command := range n.Commands {
+		if len(command) == 0 {
+			return fmt.Errorf("command %q is empty", name)
+		}
+		known[name] = true
+	}
+	if v := n.Vitest; v != nil {
+		if v.Args == nil || v.Related == nil || v.Shards < 1 || len(v.Related) > 0 && v.Shards != 1 {
+			return errors.New("invalid vitest settings")
+		}
+		if slices.ContainsFunc(v.Related, func(f string) bool { return !filepath.IsLocal(f) }) {
+			return errors.New("invalid related file")
+		}
+		for i := range min(v.Shards, len(targets)) {
+			known[VitestTarget(i+1, v.Shards)] = true
+		}
+	}
+	for name := range targets {
+		if !known[name] {
+			return fmt.Errorf("target %q has nothing to run", name)
 		}
 	}
 	return nil

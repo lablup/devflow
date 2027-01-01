@@ -275,6 +275,7 @@ func TestScopeSymbolicLinks(t *testing.T) {
 		"shared/file":     "f\n",
 		"shared/gen.src":  "package lnk\n",
 		"shared/deep/y":   "y\n",
+		"shared/doc.md":   "d\n",
 	})
 	// To a directory, a file outside every package, a file of another package,
 	// through a second link, and a source file.
@@ -283,15 +284,21 @@ func TestScopeSymbolicLinks(t *testing.T) {
 	symlink(t, c.dir, "../../calc/calc.go", "lnk/testdata/calc")
 	symlink(t, c.dir, "../deep", "shared/data/deep")
 	symlink(t, c.dir, "../shared/gen.src", "lnk/gen.go")
+	symlink(t, c.dir, "../../shared/doc.md", "lnk/testdata/doc")
 	commit(t, c.dir)
 	git(t, c.dir, "branch", "-f", "base")
 
+	// The rules apply to a file that a package only links to: without one, every
+	// target runs.
+	all := []string{"calc", "greet", "lnk", "nodoc"}
 	for _, name := range []string{"shared/data/x", "shared/file", "shared/deep/y"} {
-		expect(t, c.changed(map[string]string{name: "changed\n"}), "greet", "lnk")
-		expect(t, c.changed(map[string]string{name: ""}), "greet", "lnk")
+		expect(t, c.changed(map[string]string{name: "changed\n"}), all...)
+		expect(t, c.changed(map[string]string{name: ""}), all...)
 	}
-	expect(t, c.changed(map[string]string{"shared/data/new": "n\n"}), "greet", "lnk")
-	expect(t, c.changed(map[string]string{"shared/gen.src": "package lnk\n\nconst G = 1\n"}), "greet", "lnk")
+	expect(t, c.changed(map[string]string{"shared/data/new": "n\n"}), all...)
+	expect(t, c.changed(map[string]string{"shared/gen.src": "package lnk\n\nconst G = 1\n"}), all...)
+	// With a rule, the package with the link is selected as well.
+	expect(t, c.changed(map[string]string{"shared/doc.md": "e\n"}), "greet", "lnk")
 	expect(t, c.changed(map[string]string{"calc/calc.go": "package calc\n"}), "calc", "greet", "lnk")
 }
 

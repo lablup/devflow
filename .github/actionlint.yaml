@@ -5,3 +5,7 @@ paths:
       - property "workflow_(repository|sha)" is not defined
       # Nor the documented concurrency queue.
       - unexpected key "queue" for "concurrency" section
+  .github/workflows/node.yml:
+    ignore:
+      # actionlint 1.7.12 does not know these documented job properties.
+      - property "workflow_(repository|sha)" is not defined

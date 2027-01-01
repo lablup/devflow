@@ -184,14 +184,26 @@ func (p *parser) check(n *yaml.Node, what string) Check {
 		Changed: Changed{Files: []FileRule{}},
 	}
 	hasKind := false
+	// Read first: which keys are allowed depends on it, wherever it stands.
+	kind := lookup(n, "kind")
+	if kind == KindNode {
+		check.Packages, check.Args, check.Always = nil, nil, nil
+		check.Record, check.Split = Record{}, Split{}
+		check.Commands = map[string][]string{}
+	}
 	ok := p.mapping(n, what, func(key, value *yaml.Node) bool {
 		field := what + "." + key.Value
+		if kind == KindNode && slices.Contains(goKeys, key.Value) ||
+			kind == KindGo && slices.Contains(nodeKeys, key.Value) {
+			p.fail(key, "%s is not a key of kind %s", field, kind)
+			return true
+		}
 		switch key.Value {
 		case "kind":
 			hasKind = true
 			if v, ok := p.str(value, field); ok {
-				if v != KindGo {
-					p.fail(value, "%s: unsupported kind %q (supported: %s)", field, v, KindGo)
+				if v != KindGo && v != KindNode {
+					p.fail(value, "%s: unsupported kind %q (supported: %s, %s)", field, v, KindGo, KindNode)
 				}
 				check.Kind = v
 			}
@@ -217,7 +229,15 @@ func (p *parser) check(n *yaml.Node, what string) Check {
 		case "split":
 			p.split(value, field, &check.Split)
 		case "changed":
-			p.changed(value, field, &check.Changed)
+			p.changed(value, field, kind, &check.Changed)
+		case "commands":
+			// Also without a valid kind, which is reported on its own.
+			if check.Commands == nil {
+				check.Commands = map[string][]string{}
+			}
+			p.commands(value, field, check.Commands)
+		case "vitest":
+			check.Vitest = p.vitest(value, field)
 		default:
 			return false
 		}
@@ -226,7 +246,65 @@ func (p *parser) check(n *yaml.Node, what string) Check {
 	if ok && !hasKind {
 		p.fail(n, "%s.kind is required", what)
 	}
+	if ok && kind == KindNode && len(check.Commands) == 0 && check.Vitest == nil {
+		p.fail(n, "%s needs commands or vitest", what)
+	}
 	return check
+}
+
+// Keys of one kind only.
+var (
+	goKeys   = []string{"packages", "args", "always", "record", "split"}
+	nodeKeys = []string{"commands", "vitest"}
+)
+
+// lookup returns the scalar value of a key of a mapping, or "".
+func lookup(n *yaml.Node, key string) string {
+	if n.Kind != yaml.MappingNode {
+		return ""
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == key && n.Content[i+1].Kind == yaml.ScalarNode {
+			return n.Content[i+1].Value
+		}
+	}
+	return ""
+}
+
+func (p *parser) commands(n *yaml.Node, what string, commands map[string][]string) {
+	p.mapping(n, what, func(name, command *yaml.Node) bool {
+		item := what + "." + name.Value
+		// Command names are target names, beside those of Vitest.
+		if !ValidCheckName(name.Value) || name.Value == VitestTarget {
+			p.fail(name, "invalid command name %q: use letters, digits, '.', '_' and '-', and not %q", name.Value, VitestTarget)
+		}
+		commands[name.Value] = p.list(command, item, nil)
+		if command.Kind == yaml.SequenceNode && len(command.Content) == 0 {
+			p.fail(command, "%s must not be empty", item)
+		}
+		return true
+	})
+}
+
+func (p *parser) vitest(n *yaml.Node, what string) *Vitest {
+	vitest := &Vitest{Args: []string{}, Shards: 1}
+	p.mapping(n, what, func(key, value *yaml.Node) bool {
+		field := what + "." + key.Value
+		switch key.Value {
+		case "args":
+			vitest.Args = p.list(value, field, nil)
+		case "shards":
+			var v int
+			if value.ShortTag() != "!!int" || value.Decode(&v) != nil || v < 1 || v > maxShards {
+				p.fail(value, "%s must be an integer from 1 to %d", field, maxShards)
+			}
+			vitest.Shards = v
+		default:
+			return false
+		}
+		return true
+	})
+	return vitest
 }
 
 func (p *parser) split(n *yaml.Node, what string, split *Split) {
@@ -254,7 +332,7 @@ func (p *parser) split(n *yaml.Node, what string, split *Split) {
 	})
 }
 
-func (p *parser) changed(n *yaml.Node, what string, changed *Changed) {
+func (p *parser) changed(n *yaml.Node, what, kind string, changed *Changed) {
 	p.mapping(n, what, func(key, value *yaml.Node) bool {
 		field := what + "." + key.Value
 		if key.Value != "files" {
@@ -265,6 +343,9 @@ func (p *parser) changed(n *yaml.Node, what string, changed *Changed) {
 			return true
 		}
 		for _, item := range value.Content {
+			if kind == KindNode {
+				p.noPatterns(item, field+" item")
+			}
 			changed.Files = append(changed.Files, p.fileRule(item, field+" item"))
 		}
 		return true
@@ -300,6 +381,18 @@ func (p *parser) fileRule(n *yaml.Node, what string) FileRule {
 		}
 	}
 	return rule
+}
+
+// noPatterns rejects a rule that names packages.
+func (p *parser) noPatterns(rule *yaml.Node, what string) {
+	if rule.Kind != yaml.MappingNode {
+		return
+	}
+	for i := 0; i+1 < len(rule.Content); i += 2 {
+		if v := rule.Content[i+1]; rule.Content[i].Value == "run" && v.Kind == yaml.SequenceNode {
+			p.fail(v, `%s.run must be "all" or "none" for kind node`, what)
+		}
+	}
 }
 
 // run reads "all", "none" or a list of `go list` patterns.

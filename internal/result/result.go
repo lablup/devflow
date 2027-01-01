@@ -13,7 +13,7 @@ import (
 )
 
 // Version is the result format version.
-const Version = 3
+const Version = 4
 
 // Target results.
 const (
@@ -44,6 +44,8 @@ type Target struct {
 	Seconds      float64  `json:"seconds"`
 	FailedTests  []string `json:"failed_tests"`
 	SkippedTests []string `json:"skipped_tests"`
+	// Tests is the number of tests that ran, for a Vitest target only.
+	Tests *int `json:"tests,omitempty"`
 	// NotRecorded is why the pass cannot be recorded, or empty.
 	NotRecorded string `json:"not_recorded"`
 }

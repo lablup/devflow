@@ -1,0 +1,36 @@
+name: example-node
+
+# Calls node.yml with the example React package. It runs only when the workflow,
+# the configuration, devflow or the example changes, to save runner minutes.
+on:
+  pull_request:
+    paths: &paths
+      - .github/workflows/node.yml
+      - .github/workflows/example-node.yml
+      - .devflow.yaml
+      - testdata/example-react/**
+      - cmd/**
+      - internal/**
+      - config/**
+      - go.mod
+      - go.sum
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: example-node-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  example:
+    uses: ./.github/workflows/node.yml
+    with:
+      check: example-react
+      scope: changed
+      node-version-file: testdata/example-react/.nvmrc
+      package-json-file: testdata/example-react/package.json
+      timeout-minutes: 10
