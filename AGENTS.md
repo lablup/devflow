@@ -28,6 +28,7 @@ Check tooling shared by repositories. Usage and formats are in `README.md`.
 - A change to the public API of `config`, a JSON format or an exit code updates `README.md`. An incompatible format change raises `version`.
 - Empty lists in JSON are `[]`, not `null`.
 - `run` takes its settings from the plan only.
+- 같은 입력은 같은 계획이 된다. 빈 묶음을 만들지 않는다. 계산 방법은 `README.md` 의 "Groups" 에 있다.
 - `gate` does not pass a target it could not verify.
 - A target whose inputs cannot all be known is not recorded. A change to when a target is not recorded updates "Pass records" in `README.md`.
 - Values of environment variables go into hashes only, never into output, logs or JSON.

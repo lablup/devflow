@@ -34,6 +34,9 @@ checks:
       tools:
         node: [node, --version]
       allow_skips: [example.com/example/calc.TestSkipped]
+    split:
+      max_groups: 4
+      target_minutes: 7
 ```
 
 | Key | Required | Content |
@@ -51,6 +54,8 @@ checks:
 | `checks.<name>.record.files` | no | globs of files relative to the repository root; `*` stays within one directory. The paths and content are hashed. A glob matching no regular file is an error |
 | `checks.<name>.record.tools` | no | for each tool name, the command (list of strings) that prints its version. It runs at the repository root and its output is hashed. A failing command is an error |
 | `checks.<name>.record.allow_skips` | no | tests that may be skipped in a recorded pass, as `<import path>.<test name>`; a subtest is `TestA/sub` |
+| `checks.<name>.split.max_groups` | no | 묶음 수의 상한. 1 이상의 정수. 기본값 `4` |
+| `checks.<name>.split.target_minutes` | no | 묶음 하나가 목표로 하는 실행 시간(분). 0 보다 큰 수. 기본값 `7` |
 
 Unknown keys, duplicate keys and invalid types or values are all reported as `.devflow.yaml:line:column: message`. The location of a YAML syntax error is approximate.
 
@@ -66,7 +71,7 @@ devflow record --plan <file> --results <dir> --records <dir>
 ```
 
 - `--config-ref`: reads `.devflow.yaml` of that ref. A pull request gives its merge base. A missing ref is an error; only if the ref has no file is the working tree file read, with a notice on stderr.
-- `plan`: puts targets with a record of the same hash that passed less than 7 days ago in `recorded` and the rest in one group (`1`). `--all` ignores every record.
+- `plan`: 같은 hash 로 7일 이내에 통과한 기록이 있는 대상은 `recorded` 에 넣고, 나머지는 묶음으로 나눕니다(아래 "Groups"). `--all` 은 통과 기록(`entries`)만 무시하고 `timings` 는 씁니다.
 - `--input`: hashes a value the results depend on, such as a database image. It is written into the plan, so do not give secrets.
 - `run`: runs what the plan says without reading `.devflow.yaml`. The commit of the plan must be checked out. The `go test` output goes to stdout, followed by one line per target that is not recorded, with the reason. On failure it writes the result file, then exits 1. It adds `-count=1` and `-exec` to `go test`, and gives the tests a temporary directory of their own, removed afterwards.
 - `gate`: passes only if every planned target has exactly one `pass` result and no result has an `error`. It reads every `*.json` below the results directory. A plan without groups passes without results.
@@ -78,6 +83,19 @@ devflow record --plan <file> --results <dir> --records <dir>
 | 0 | passed |
 | 1 | check failed |
 | 2 | usage, configuration or input error |
+
+## Groups
+
+`plan` 은 지난 실행 시간으로 묶음 수를 정하고 대상을 나눕니다.
+
+- 대상의 예상 시간(`estimate_seconds`)은 `--records` 기록의 `timings` 값입니다.
+- 기록이 없는 대상은 고른 대상 중 기록이 있는 것의 중앙값을 씁니다. 고른 대상에 기록이 하나도 없으면 `timings` 전체의 중앙값, 그것도 없으면 0 입니다.
+- 묶음 수는 `min(max_groups, ceil(예상 시간 합계 / target_minutes))` 입니다. 대상이 있으면 1 이상이고 대상 수를 넘지 않습니다.
+- 예상 시간이 긴 대상부터 합계가 가장 작은 묶음에 넣습니다. 같은 시간은 이름순, 같은 합계는 앞 묶음입니다. 빈 묶음은 먼저 채웁니다.
+- 묶음 이름은 `1` 부터의 번호이고 묶음 안의 대상은 이름순입니다. 같은 입력은 같은 계획이 됩니다.
+- 고른 대상이 없으면 `groups` 는 `[]` 입니다.
+- `reason` 에 묶음 수, 예상 시간 합계, 목표, 상한이 남습니다.
+- 한 패키지의 테스트는 나누지 않습니다.
 
 ## Pass records
 
@@ -133,7 +151,7 @@ A file with an unknown field is an error.
   "version": 2,
   "check": "unit",
   "commit": "<commit>",
-  "reason": "1 targets selected, 1 skipped by pass records",
+  "reason": "1 targets selected, 1 skipped by pass records; 1 groups (estimated 0.00 min in total, target 7 min per group, at most 4 groups)",
   "kind": "go",
   "dir": ".",
   "args": [],
@@ -151,7 +169,7 @@ A file with an unknown field is an error.
 }
 ```
 
-`recorded` lists the targets skipped because of a pass record. `record` holds the names of environment variables only. The `hash` of a target that is never recorded is `""`. `estimate_seconds` is still 0.
+`recorded` lists the targets skipped because of a pass record. `record` holds the names of environment variables only. 기록하지 않는 대상의 `hash` 는 `""` 입니다. `estimate_seconds` 는 예상 실행 시간(초)입니다.
 
 ### Result
 

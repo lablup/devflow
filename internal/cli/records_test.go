@@ -126,7 +126,7 @@ func TestChangedInputs(t *testing.T) {
 	}
 	c.record()
 	expect(t, c.plan())
-	if p := c.plan(); len(p.Recorded) != len(all) || p.Reason != "0 targets selected, 7 skipped by pass records" {
+	if p := c.plan(); len(p.Recorded) != len(all) || p.Reason != "0 targets selected, 7 skipped by pass records; 0 groups (estimated 0.00 min in total, target 7 min per group, at most 4 groups)" {
 		t.Fatalf("%q %v", p.Reason, p.Recorded)
 	}
 	expect(t, c.plan("--all"), all...)
