@@ -17,6 +17,7 @@ Check tooling shared by repositories. Usage and formats are in `README.md`.
 | `internal/golang/` | `go list`, `go test -json` |
 | `internal/gitrepo/` | git reads |
 | `internal/jsonfile/` | JSON file reads and writes |
+| `lint/` | golangci-lint module plugin `devflow` and its analyzers. Public packages imported by other repositories. Rules and how to add one: `lint/README.md` |
 | `testdata/example/` | example module of the end-to-end tests |
 
 ## Rules
