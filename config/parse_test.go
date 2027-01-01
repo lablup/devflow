@@ -15,10 +15,29 @@ func TestParse(t *testing.T) {
 	want := &Config{
 		Version: 1,
 		Repo:    Repo{MergeBases: []string{"main"}},
-		Checks:  map[string]Check{"unit": {Kind: KindGo, Dir: ".", Packages: []string{"./..."}, Args: []string{}}},
+		Checks: map[string]Check{"unit": {
+			Kind: KindGo, Dir: ".", Packages: []string{"./..."}, Args: []string{}, Always: []string{},
+			Record: Record{Env: []string{}, Files: []string{}, Tools: map[string][]string{}, AllowSkips: []string{}},
+		}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestParseRecord(t *testing.T) {
+	got, err := Parse([]byte("version: 1\nchecks:\n  unit:\n    kind: go\n    always: [./e2e/...]\n    record:\n" +
+		"      env: [DB_URL]\n      files: [schema/*.sql]\n      tools: {node: [node, --version]}\n      allow_skips: [example.com/a.TestX]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Record{
+		Env: []string{"DB_URL"}, Files: []string{"schema/*.sql"},
+		Tools: map[string][]string{"node": {"node", "--version"}}, AllowSkips: []string{"example.com/a.TestX"},
+	}
+	check := got.Checks["unit"]
+	if !reflect.DeepEqual(check.Record, want) || !reflect.DeepEqual(check.Always, []string{"./e2e/..."}) {
+		t.Fatalf("got %+v", check)
 	}
 }
 
@@ -46,6 +65,13 @@ func TestParseErrors(t *testing.T) {
 		}},
 		{"case", "version: 1\nchecks:\n  a: {kind: go}\n  A: {kind: go}\n", []string{"4:3: check name"}},
 		{"documents", "version: 1\n---\nversion: 1\n", []string{"multiple documents"}},
+		{"record", "version: 1\nchecks:\n  u:\n    kind: go\n    always: [-x]\n    record:\n      env: [A=1]\n      files: [../x]\n      tools: {n: []}\n      other: []\n", []string{
+			"always item must not start with '-'",
+			"record.env item must be a variable name",
+			"record.files item must be a glob",
+			"record.tools.n must not be empty",
+			`unknown key "other"`,
+		}},
 		{"alias", "version: 1\nrepo:\n  merge_bases: &m [main]\n  required_checks: *m\n", []string{"4:20: repo.required_checks must be a list"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

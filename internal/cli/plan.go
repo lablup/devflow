@@ -1,21 +1,46 @@
 package cli
 
 import (
+	"errors"
 	"flag"
+	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/lablup/devflow/internal/golang"
+	"github.com/lablup/devflow/internal/inputs"
 	"github.com/lablup/devflow/internal/jsonfile"
 	"github.com/lablup/devflow/internal/plan"
 	"github.com/lablup/devflow/internal/record"
 )
+
+// inputFlag collects --input name=value.
+type inputFlag map[string]string
+
+// String is not empty so that parse does not take a given flag for empty.
+func (f inputFlag) String() string { return "name=value" }
+
+func (f inputFlag) Set(s string) error {
+	name, value, ok := strings.Cut(s, "=")
+	if !ok || name == "" || value == "" {
+		return errors.New("want <name>=<value>")
+	}
+	if _, ok := f[name]; ok {
+		return fmt.Errorf("input %q is given twice", name)
+	}
+	f[name] = value
+	return nil
+}
 
 func planCommand(e env, args []string) error {
 	fs := flag.NewFlagSet("devflow plan", flag.ContinueOnError)
 	check := fs.String("check", "", "check `name` (required)")
 	configRef := fs.String("config-ref", "", "read the configuration of this git `ref`")
 	records := fs.String("records", "", "`directory` of pass records")
-	all := fs.Bool("all", false, "select every target")
+	all := fs.Bool("all", false, "ignore pass records")
 	out := fs.String("out", "", "write the plan to this `file` instead of stdout")
+	given := inputFlag{}
+	fs.Var(given, "input", "`name=value` that the results depend on (repeatable)")
 	if err := e.parse(fs, args, "check"); err != nil {
 		return err
 	}
@@ -23,11 +48,13 @@ func planCommand(e env, args []string) error {
 	if err != nil {
 		return err
 	}
+	entries := map[string]record.Entry{}
 	if *records != "" {
-		// Only the format is verified; records do not affect the selection.
-		if _, err := record.Read(e.path(*records), *check); err != nil {
+		f, err := record.Read(e.path(*records), *check, e.stderr)
+		if err != nil {
 			return err
 		}
+		entries = f.Entries
 	}
 	dir, err := golang.ModuleDir(repo.root, repo.check.Dir)
 	if err != nil {
@@ -37,7 +64,44 @@ func planCommand(e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	selection := plan.Select(names, *all)
+	var always []string
+	if len(repo.check.Always) > 0 {
+		if always, err = golang.List(dir, repo.check.Always, e.stderr); err != nil {
+			return fmt.Errorf("always: %w", err)
+		}
+	}
+	settings := plan.Record{
+		Env:        repo.check.Record.Env,
+		Files:      repo.check.Record.Files,
+		Tools:      repo.check.Record.Tools,
+		AllowSkips: repo.check.Record.AllowSkips,
+		Inputs:     given,
+	}
+	targets := make([]plan.Target, len(names))
+	var hashed []string
+	for i, name := range names {
+		targets[i].Name = name
+		if !slices.Contains(always, name) {
+			hashed = append(hashed, name)
+		}
+	}
+	if len(hashed) > 0 {
+		set, err := inputs.Compute(inputs.Request{
+			Root: repo.root, Dir: dir, Targets: hashed, Args: repo.check.Args, Record: settings,
+		}, e.stderr)
+		if err != nil {
+			return err
+		}
+		for i := range targets {
+			if t := set.Targets[targets[i].Name]; t != nil {
+				targets[i].Hash = t.Hash
+				if t.Hash == "" {
+					fmt.Fprintf(e.stderr, "devflow: %s is not hashed: %s\n", targets[i].Name, t.Unknown)
+				}
+			}
+		}
+	}
+	selection := plan.Select(targets, entries, e.now(), *all)
 	p := plan.Plan{
 		Version:  plan.Version,
 		Check:    *check,
@@ -46,6 +110,7 @@ func planCommand(e env, args []string) error {
 		Kind:     repo.check.Kind,
 		Dir:      repo.check.Dir,
 		Args:     repo.check.Args,
+		Record:   settings,
 		Groups:   plan.Split(selection.Targets),
 		Recorded: selection.Recorded,
 	}

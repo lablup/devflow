@@ -33,6 +33,24 @@ type Check struct {
 	Packages []string
 	// Args are added to `go test`.
 	Args []string
+	// Always holds `go list` patterns of targets that run every time and are
+	// never recorded.
+	Always []string
+	// Record holds the inputs of the targets that the sources do not show.
+	Record Record
+}
+
+// Record is what a pass record depends on besides the sources.
+type Record struct {
+	// Env are names of environment variables.
+	Env []string
+	// Files are globs of files, relative to the repository root.
+	Files []string
+	// Tools maps a tool name to the command that prints its version.
+	Tools map[string][]string
+	// AllowSkips are tests, as <import path>.<test name>, that may be skipped
+	// in a recorded pass.
+	AllowSkips []string
 }
 
 var checkName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)

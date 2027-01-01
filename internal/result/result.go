@@ -12,7 +12,7 @@ import (
 )
 
 // Version is the result format version.
-const Version = 1
+const Version = 2
 
 // Target results.
 const (
@@ -38,6 +38,8 @@ type Target struct {
 	Seconds      float64  `json:"seconds"`
 	FailedTests  []string `json:"failed_tests"`
 	SkippedTests []string `json:"skipped_tests"`
+	// NotRecorded is why the pass cannot be recorded, or empty.
+	NotRecorded string `json:"not_recorded"`
 }
 
 // Named is a result file with the path it was read from.

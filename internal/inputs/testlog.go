@@ -1,0 +1,123 @@
+package inputs
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+)
+
+// LogPath is the test log of the package in dir, below logDir.
+func LogPath(logDir, dir string) string {
+	return filepath.Join(logDir, fmt.Sprintf("%x.log", sha256.Sum256([]byte(resolve(dir)))))
+}
+
+// CanLog reports whether `go test` can be wrapped to collect test logs.
+func CanLog(dir string, args []string) (bool, error) {
+	env, err := goEnv(dir, []string{"GOFLAGS", "GOOS", "GOARCH", "GOHOSTOS", "GOHOSTARCH"})
+	if err != nil {
+		return false, err
+	}
+	return runtime.GOOS != "windows" && env["GOOS"] == env["GOHOSTOS"] && env["GOARCH"] == env["GOHOSTARCH"] &&
+		!parseFlags(env["GOFLAGS"], args).exec, nil
+}
+
+const logHeader = "# test log\n"
+
+// maxViolations bounds the reasons listed for one target.
+const maxViolations = 5
+
+// CheckLog reads the test log of a target. It returns why the target cannot be
+// recorded, or "" if the hash covers everything the log lists.
+func (s *Set) CheckLog(name, path string) string {
+	t := s.Targets[name]
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "no test log"
+	}
+	if err != nil || !bytes.HasPrefix(data, []byte(logHeader)) || data[len(data)-1] != '\n' {
+		return "incomplete test log"
+	}
+	var violations []string
+	add := func(v string) {
+		if !slices.Contains(violations, v) {
+			violations = append(violations, v)
+		}
+	}
+	pwd := t.Dir
+	for line := range strings.SplitSeq(string(data[len(logHeader):]), "\n") {
+		if line == "" {
+			continue
+		}
+		op, arg, found := strings.Cut(line, " ")
+		if !found {
+			return "incomplete test log"
+		}
+		// Not cleaned: ".." applies to the target of a symbolic link.
+		full := arg
+		if !filepath.IsAbs(full) {
+			full = pwd + string(filepath.Separator) + arg
+		}
+		switch op {
+		case "getenv":
+			if !slices.Contains(s.env, arg) {
+				add("reads environment variable " + arg)
+			}
+		case "chdir":
+			pwd = full
+		case "open", "stat":
+			// Both the name and what it links to must be covered.
+			clean := filepath.Clean(full)
+			for _, p := range []string{filepath.Join(resolve(filepath.Dir(clean)), filepath.Base(clean)), resolve(full)} {
+				if v := s.violation(t, op, p); v != "" {
+					add(v)
+					break
+				}
+			}
+		default:
+			return "incomplete test log"
+		}
+	}
+	if n := len(violations) - maxViolations; n > 0 {
+		violations = append(violations[:maxViolations], fmt.Sprintf("and %d more", n))
+	}
+	return strings.Join(violations, "; ")
+}
+
+// violation says why an access of path is not covered, or returns "". It names
+// paths inside the repository only.
+func (s *Set) violation(t *Target, op, path string) string {
+	below := func(dir string) bool { return within(path, dir) }
+	// t.files may be outside the repository: a module replaced by a local path.
+	if path == os.DevNull || t.files[path] || slices.ContainsFunc(s.toolchain, below) {
+		return ""
+	}
+	// The repository comes first: it may be below a temporary directory.
+	if !within(path, t.root) {
+		if slices.ContainsFunc(s.temp, below) {
+			return ""
+		}
+		return "reads a path outside the repository"
+	}
+	if below(t.testdata) || (op == "stat" && t.dirs[path]) {
+		return ""
+	}
+	rel, err := filepath.Rel(t.root, path)
+	if err != nil {
+		return "reads a path that is not hashed"
+	}
+	rel = filepath.ToSlash(rel)
+	info, err := os.Stat(path)
+	switch {
+	case err != nil:
+		return "looks for a missing file " + rel
+	case info.IsDir() && op == "open":
+		return "lists directory " + rel
+	}
+	return "reads " + rel + ", which is not hashed"
+}
