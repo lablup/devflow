@@ -50,7 +50,7 @@ type Set struct {
 
 	env []string // names that tests may read
 	// outside are the names of the paths of `record.outside`.
-	outside map[string]bool
+	outside map[string]string
 	// toolchain are directories whose content does not need to be hashed.
 	toolchain []string
 }
@@ -235,7 +235,7 @@ func (h *hasher) common(r Request, env map[string]string) (string, error) {
 	}
 	// Nothing is added without paths.
 	for i, written := range r.Record.Outside {
-		d.add("outside", written, h.outside.states[i])
+		d.add("outside", written, h.outside.states[i].state, h.outside.states[i].target)
 	}
 	return d.sum(), nil
 }

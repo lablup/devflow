@@ -20,8 +20,15 @@ func temporaryHome(t *testing.T) string {
 		t.Setenv(name, strings.TrimSpace(string(out)))
 	}
 	t.Setenv("GOENV", "off")
+	return newHome(t)
+}
+
+// newHome makes a new directory the home and configuration directory.
+func newHome(t *testing.T) string {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	// A new home would start a telemetry child that outlives the test.
 	config, err := os.UserConfigDir()
 	if err != nil {
@@ -193,6 +200,51 @@ func TestOutsideLinks(t *testing.T) {
 	}
 }
 
+func TestOutsideLinkTargets(t *testing.T) {
+	home := temporaryHome(t)
+	writeAll(t, home, map[string]string{"a/file": "same", "b/file": "same"})
+	symlink(t, home, "a/file", "link")
+	symlink(t, home, "a", "dir")
+	c := newCycle(t, map[string]string{
+		".devflow.yaml": outsideConfig("~/link", "~/dir/file"),
+		"p/p_test.go":   homeTest(`	os.ReadFile(home("link"))`),
+	})
+	c.recorded()
+	for _, change := range []struct{ name, target string }{{"link", "b/file"}, {"dir", "b"}} {
+		remove(t, filepath.Join(home, change.name))
+		symlink(t, home, change.target, change.name)
+		expect(t, c.plan(), "p")
+		c.recorded()
+	}
+	remove(t, filepath.Join(home, "link"))
+	write(t, filepath.Join(home, "link"), "same")
+	expect(t, c.plan(), "p")
+}
+
+// The state when the inputs were hashed decides, not the one after the tests.
+func TestOutsideKindWhenHashed(t *testing.T) {
+	home := temporaryHome(t)
+	for name, body := range map[string]string{
+		"removed directory": "\tos.ReadDir(home(\"dir\"))\n\tos.Remove(home(\"dir\"))",
+		"created directory": "\tos.Mkdir(home(\"new\"), 0o755)\n\tos.ReadDir(home(\"new\"))",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := os.MkdirAll(filepath.Join(home, "dir"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			c := newCycle(t, map[string]string{
+				".devflow.yaml": outsideConfig("~/dir", "~/new"),
+				"p/p_test.go":   homeTest(body),
+			})
+			c.plan()
+			targets, _ := c.run(ExitPass)
+			if got := targets["p"].NotRecorded; got != "reads a path outside the repository" {
+				t.Fatalf("%q", got)
+			}
+		})
+	}
+}
+
 func TestOutsideErrors(t *testing.T) {
 	home := temporaryHome(t)
 	c := newCycle(t, map[string]string{"schema/a.sql": "", "p/p_test.go": homeTest("")})
@@ -211,13 +263,14 @@ func TestOutsideErrors(t *testing.T) {
 		}
 	}
 
-	// Neither a loop of links nor an unreadable file can be hashed.
+	// Neither a loop of links, a link to nothing nor an unreadable file can be hashed.
 	symlink(t, home, "loop", "loop")
+	symlink(t, home, "nowhere", "dangling")
 	writeAll(t, home, map[string]string{"secret": "secret-content"})
 	if err := os.Chmod(filepath.Join(home, "secret"), 0); err != nil {
 		t.Fatal(err)
 	}
-	unreadable := []string{"~/loop", os.DevNull}
+	unreadable := []string{"~/loop", "~/dangling", "~/dangling/below", os.DevNull}
 	if os.Geteuid() != 0 {
 		unreadable = append(unreadable, "~/secret")
 	}
@@ -243,13 +296,13 @@ func TestOutsideErrors(t *testing.T) {
 
 func TestOutsideHashAcrossHomes(t *testing.T) {
 	temporaryHome(t)
-	config := outsideConfig("~/file")
+	config := outsideConfig("~/file", "~/link")
 	c := newCycle(t, map[string]string{"p/p_test.go": homeTest("")})
 	hash := func(config string) string {
 		t.Helper()
-		home := t.TempDir()
-		t.Setenv("HOME", home)
-		writeAll(t, home, map[string]string{"file": "same"})
+		home := newHome(t)
+		writeAll(t, home, map[string]string{"file": "same", "real": "same"})
+		symlink(t, home, "real", "link")
 		writeAll(t, c.dir, map[string]string{".devflow.yaml": config})
 		return c.plan().Groups[0].Targets[0].Hash
 	}

@@ -84,7 +84,7 @@ checks:
 | `checks.<name>.record.files` | no | globs of files relative to the repository root; `*` stays within one directory. The paths and content are hashed. A glob matching no regular file is an error |
 | `checks.<name>.record.tools` | no | for each tool name, the command (list of strings) that prints its version. It runs at the repository root and its output is hashed. A failing command is an error |
 | `checks.<name>.record.allow_skips` | no | tests that may be skipped in a recorded pass, as `<import path>.<test name>`; a subtest is `TestA/sub` |
-| `checks.<name>.record.outside` | no | 테스트가 읽어도 되는 저장소 밖 경로. 절대 경로이거나 `~`, `~/` 로 시작한다. `..` 는 쓸 수 없고 glob 이 아니라 글자 그대로다("Paths outside the repository") |
+| `checks.<name>.record.outside` | no | paths outside the repository that tests may read: absolute, or `~` or starting with `~/`, without `..`. Taken literally, not as globs ("Paths outside the repository") |
 | `checks.<name>.changed.files` | no | rules for changed files that belong to no target. The first rule that matches a file applies |
 | `checks.<name>.changed.files[].match` | yes | globs relative to the repository root, at least one. `**` is a whole path element standing for any number of directories, at the end for everything below. Other elements use the `path.Match` syntax |
 | `checks.<name>.changed.files[].run` | yes | `all` (every target), `none` or a list of `go list` patterns, at least one, without `all` and `none` |
@@ -285,7 +285,7 @@ A record file of another format version is read as empty, with a notice on stder
 
 ### Hash
 
-The sha256, per target, of the following. Modification times and absolute paths are left out.
+The sha256, per target, of the following. Modification times and absolute paths are left out, except for `record.outside`: its paths as written and where their links lead outside the home directory.
 
 - relative paths and content of the sources, tests, embedded files and the whole `testdata` of the package
 - sources and embedded files of dependencies, including those of tests, that are in the module or replaced by a local path
@@ -293,7 +293,7 @@ The sha256, per target, of the following. Modification times and absolute paths 
 - `go.mod`, `go.sum`, `go.work`, `go.work.sum`, `vendor/modules.txt`, `default.pgo`
 - devflow version (the digest of the executable for an unknown or modified build), Go version, the `go env` values that affect a build, `GODEBUG`
 - `args`, the values of the `record` variables, files, tool outputs, `allow_skips` and `--input` values
-- `record.outside` 의 경로마다 적은 그대로의 경로와 상태("Paths outside the repository")
+- each path of `record.outside` as written, its state and where its links lead ("Paths outside the repository")
 
 ### Targets not recorded
 
@@ -306,12 +306,12 @@ A target whose inputs cannot all be known is not recorded.
 - targets with a skipped test that is not in `allow_skips`
 - targets without a test log: `-exec` in `args` or `GOFLAGS`, `-c`, another OS or architecture, Windows, a `TestMain` that does not call `m.Run`
 - targets that read an environment variable not in `record.env`, other than `TMPDIR`, `GOTMPDIR`, `PWD` and `GODEBUG`
-- 해시한 파일, 자신의 `testdata`, GOROOT, 모듈 캐시, 실행의 임시 디렉터리, `record.outside` 의 경로 밖을 읽은 대상. 디렉터리 목록 읽기와 없는 파일 찾기도 읽기다
-- `record.outside` 에 읽을 수 없는 경로나 일반 파일, 디렉터리가 아닌 경로(소켓, 장치)가 있는 검사의 모든 대상
+- targets that read a path outside the hashed files, their own `testdata`, GOROOT, the module cache, the temporary directory of the run and the paths of `record.outside`. Listing a directory and looking for a missing file count as reads
+- every target of a check with a path in `record.outside` that cannot be read, is a link that leads nowhere or goes through one, or is neither a regular file nor a directory (a socket, a device)
 
 ### Paths outside the repository
 
-`record.outside` 는 테스트가 읽어도 통과를 기록하는 저장소 밖 경로의 목록이다. pgx 가 읽는 경로의 예:
+`record.outside` lists paths outside the repository that tests may read in a recorded pass. The paths that pgx reads, for example:
 
 ```yaml
 record:
@@ -326,14 +326,15 @@ record:
     - /tmp
 ```
 
-- 해시에는 `~` 를 풀지 않은 경로와 다음 상태를 넣는다. 일반 파일은 내용과 실행 비트, 디렉터리는 디렉터리라는 사실, 없는 경로는 없다는 사실이다. 상태가 바뀌면 다시 실행한다.
-- `~` 는 `plan` 과 `run` 을 실행하는 사용자의 홈 디렉터리(`HOME`)다. 홈 디렉터리를 알 수 없는 경우 `~` 를 적은 검사는 에러다.
-- 적은 경로와 정확히 같은 경로만 허용한다. 적은 이름과 심볼릭 링크를 푼 실제 경로(macOS 의 `/tmp` 는 `/private/tmp`)를 모두 허용한다.
-- 없는 경로는 `stat` 과 `open` 을 허용한다.
-- 디렉터리는 `stat` 만 허용한다. 목록을 읽거나 그 아래의 적지 않은 경로를 읽은 테스트는 기록하지 않는다.
-- 저장소 안을 가리키는 경로는 에러다. `record.files` 를 쓴다.
-- 경로를 적어도 환경 변수는 허용되지 않는다. 테스트가 읽는 `HOME`, `PGHOST` 같은 변수는 `record.env` 에 적는다.
-- `record.env` 의 값은 해시에 들어간다. `HOME` 을 적은 검사는 홈 디렉터리의 경로가 다르면 적은 경로의 상태가 같아도 해시가 다르다.
+- The hash takes each path without expanding `~`, and its state: the content and executable bits of a regular file, that it is a directory, or that it does not exist. A changed state runs the targets again.
+- If the path or a directory on the way is a link, the hash also takes where it leads, written with `~` below the home directory.
+- `~` is the home directory (`HOME`) of the user running `plan` and `run`. If it is unknown, a check with a `~` path is an error.
+- Only the exact path is allowed, by its written name and by the one with links resolved (`/tmp` is `/private/tmp` on macOS).
+- `stat` and `open` of a missing path are allowed.
+- A directory allows `stat` only. A test that lists it, or reads a path below it that is not listed, is not recorded. Neither is one that opens a directory it made at a missing path.
+- A path inside the repository is an error: use `record.files`.
+- Listing a path allows no environment variable. Put the ones the tests read, such as `HOME` and `PGHOST`, in `record.env`.
+- The values of `record.env` are hashed. With `HOME` there, different home directories give different hashes, whatever the state of the paths.
 
 ### Inputs that are not seen
 
@@ -351,7 +352,7 @@ The test log does not list the following. For a package whose result depends on 
 
 A file with an unknown field is an error.
 
-계획 형식은 version `5`, 결과 형식은 version `4` 다.
+The plan format is version `5`, the result format version `4`.
 
 `node` is set for `kind: node` only and `command` for `kind: command` only; their `args`, `build` and `record` lists are empty.
 
