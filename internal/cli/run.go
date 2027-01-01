@@ -55,8 +55,12 @@ func runCommand(e env, args []string) error {
 	// Hashed before the tests run, which may change files.
 	var hashed []string
 	planned := map[string]string{}
+	var whole []string
 	for _, t := range group.Targets {
 		planned[t.Name] = t.Hash
+		if len(t.Tests) == 0 {
+			whole = append(whole, t.Name)
+		}
 		if t.Hash != "" {
 			hashed = append(hashed, t.Name)
 		}
@@ -95,12 +99,32 @@ func runCommand(e env, args []string) error {
 		}
 		flags = append(flags, wrap)
 	}
-	targets, failure, err := golang.Test(dir, names, flags, p.Args, e.stdout, e.stderr)
-	if err != nil {
-		return err
+	targets, failure := []result.Target{}, ""
+	if len(whole) > 0 {
+		if targets, failure, err = golang.Test(dir, whole, flags, p.Args, e.stdout, e.stderr); err != nil {
+			return err
+		}
+		for i := range targets {
+			targets[i].NotRecorded = notRecorded(targets[i], planned[targets[i].Name], set, p.Record.AllowSkips, logDir, tempDir)
+		}
 	}
-	for i := range targets {
-		targets[i].NotRecorded = notRecorded(targets[i], planned[targets[i].Name], set, p.Record.AllowSkips, logDir, tempDir)
+	// Each package with listed tests runs alone: a name may be in several.
+	for _, t := range group.Targets {
+		if len(t.Tests) == 0 {
+			continue
+		}
+		only := append(slices.Clone(flags), golang.RunOnly(t.Tests))
+		ran, why, err := golang.Test(dir, []string{t.Name}, only, golang.WithoutRun(p.Args), e.stdout, e.stderr)
+		if err != nil {
+			return err
+		}
+		for i := range ran {
+			ran[i].NotRecorded = "only some of its tests ran"
+		}
+		targets = append(targets, ran...)
+		if failure == "" {
+			failure = why
+		}
 	}
 	failed := len(targets) != len(names)
 	for _, t := range targets {

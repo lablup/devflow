@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lablup/devflow/config"
+	"github.com/lablup/devflow/internal/golang"
 	"github.com/lablup/devflow/internal/jsonfile"
 )
 
@@ -63,6 +64,9 @@ type Vitest struct {
 	// Related are the changed sources, relative to the repository root. Only
 	// their tests run. Empty runs every test.
 	Related []string `json:"related"`
+	// Files, relative to the repository root, are the only test files that
+	// run.
+	Files []string `json:"files,omitempty"`
 }
 
 // VitestTarget is the name of the target of shard i, of n shards.
@@ -97,6 +101,9 @@ type Target struct {
 	// recorded.
 	Hash            string  `json:"hash"`
 	EstimateSeconds float64 `json:"estimate_seconds"`
+	// Tests, for Go, are the only tests of the package that run. Without it
+	// every test runs.
+	Tests []string `json:"tests,omitempty"`
 }
 
 // Read loads and validates a plan file.
@@ -150,6 +157,10 @@ func (p *Plan) validate() error {
 				return fmt.Errorf("invalid or duplicate target name %q", t.Name)
 			}
 			targets[t.Name] = true
+			if t.Tests != nil && (p.Kind != config.KindGo || t.Hash != "" || len(t.Tests) == 0 ||
+				slices.ContainsFunc(t.Tests, func(s string) bool { return !golang.IsTestName(s) })) {
+				return fmt.Errorf("invalid tests of target %q", t.Name)
+			}
 		}
 	}
 	if p.Node != nil {
@@ -193,6 +204,10 @@ func (n *Node) validate(targets map[string]bool) error {
 	if v := n.Vitest; v != nil {
 		if v.Args == nil || v.Related == nil || v.Shards < 1 || len(v.Related) > 0 && v.Shards != 1 {
 			return errors.New("invalid vitest settings")
+		}
+		if v.Files != nil && (len(v.Files) == 0 || len(v.Related) > 0 || v.Shards != 1 ||
+			slices.ContainsFunc(v.Files, func(f string) bool { return !filepath.IsLocal(f) })) {
+			return errors.New("invalid vitest files")
 		}
 		if slices.ContainsFunc(v.Related, func(f string) bool { return !filepath.IsLocal(f) }) {
 			return errors.New("invalid related file")

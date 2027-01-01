@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // Command runs the command in dir and reports whether it exited with 0.
@@ -28,6 +29,11 @@ type Request struct {
 	Args      []string
 	// Related are absolute paths. Only their tests run.
 	Related []string
+	// Files are absolute paths of test files. Only they run.
+	Files []string
+	// Exclude are paths relative to Dir of files that the filter of Files
+	// would match too.
+	Exclude []string
 	// Shard is "<i>/<n>" for a shard of a run of every test, or empty.
 	Shard string
 }
@@ -54,6 +60,18 @@ type output struct {
 			Status   string `json:"status"`
 		} `json:"assertionResults"`
 	} `json:"testResults"`
+}
+
+// escapeGlob makes a glob that matches only the path.
+func escapeGlob(path string) string {
+	var b strings.Builder
+	for _, r := range path {
+		if strings.ContainsRune(`\*?[]{}()!@+|`, r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // binary finds the installed Vitest of dir, looking upwards as far as root.
@@ -87,6 +105,13 @@ func Vitest(req Request, stdout, stderr io.Writer) (Report, error) {
 	if len(req.Related) > 0 {
 		// Finding no related test is a pass.
 		args = append(append([]string{"related"}, req.Related...), "--run", "--passWithNoTests")
+	}
+	if len(req.Files) > 0 {
+		// A file that the configuration does not include is a pass.
+		args = append(append(args, req.Files...), "--passWithNoTests")
+		for _, f := range req.Exclude {
+			args = append(args, "--exclude="+escapeGlob(f))
+		}
 	}
 	if req.Shard != "" {
 		args = append(args, "--shard="+req.Shard)
@@ -141,7 +166,7 @@ func Vitest(req Request, stdout, stderr io.Writer) (Report, error) {
 		r.Problem = "Vitest failed without a failed test: " + runErr.Error()
 	case !*out.Success:
 		r.Problem = "Vitest reported no success"
-	case len(req.Related) == 0 && found == 0:
+	case len(req.Related) == 0 && len(req.Files) == 0 && found == 0:
 		r.Problem = "a run of every test found no test"
 	}
 	return r, nil

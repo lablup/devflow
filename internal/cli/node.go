@@ -44,6 +44,17 @@ func nodePlan(repo repository, dir, check, base string, inputs map[string]string
 		case base == "":
 		case repo.check.Scope == config.ScopeAll:
 			why = "every test, by the scope of the check"
+		case repo.check.Scope == config.ScopeTests:
+			files, err := nodeTestFiles(repo, base)
+			if err != nil {
+				return p, err
+			}
+			if len(files) == 0 {
+				run, why = false, "no test file changed, no test"
+			} else {
+				vitest.Shards, vitest.Files = 1, files
+				why = fmt.Sprintf("changed test files only: %d", len(files))
+			}
 		default:
 			r, err := nodeChanges(repo, dir, base)
 			if err != nil {
@@ -72,30 +83,47 @@ func nodePlan(repo repository, dir, check, base string, inputs map[string]string
 // nodeChanges reads what the commits since the merge base of base call for.
 func nodeChanges(repo repository, dir, base string) (scope.NodeResult, error) {
 	var none scope.NodeResult
-	mergeBase, err := gitrepo.MergeBase(repo.root, base)
+	changes, root, pkg, err := nodePackage(repo, base)
 	if err != nil {
 		return none, err
+	}
+	if pkg.Loaded, err = node.Loaded(root, dir, repo.check.Vitest.Args); err != nil {
+		return none, err
+	}
+	return scope.SelectNode(changes, pkg, repo.check.Changed.Files), nil
+}
+
+// nodeTestFiles returns the test files of the package that the commits since
+// the merge base of base added or changed.
+func nodeTestFiles(repo repository, base string) ([]string, error) {
+	changes, _, pkg, err := nodePackage(repo, base)
+	if err != nil {
+		return nil, err
+	}
+	return scope.ChangedTests(changes, pkg), nil
+}
+
+// nodePackage reads the changes since the merge base of base and describes the
+// package of the check, without what it loads. root is that of the repository.
+func nodePackage(repo repository, base string) (changes []scope.Change, root string, pkg scope.NodePackage, err error) {
+	mergeBase, err := gitrepo.MergeBase(repo.root, base)
+	if err != nil {
+		return nil, "", pkg, err
 	}
 	files, err := gitrepo.Changes(repo.root, mergeBase, repo.commit)
 	if err != nil {
-		return none, err
+		return nil, "", pkg, err
 	}
-	changes := make([]scope.Change, len(files))
+	changes = make([]scope.Change, len(files))
 	for i, f := range files {
 		changes[i] = scope.Change{Path: f.Path, Deleted: f.Deleted}
 	}
-	root, err := filepath.EvalSymlinks(repo.root)
-	if err != nil {
-		return none, err
-	}
-	loaded, err := node.Loaded(root, dir, repo.check.Vitest.Args)
-	if err != nil {
-		return none, err
+	if root, err = filepath.EvalSymlinks(repo.root); err != nil {
+		return nil, "", pkg, err
 	}
 	full := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
-	return scope.SelectNode(changes, scope.NodePackage{
-		Dir:    repo.check.Dir,
-		Loaded: loaded,
+	return changes, root, scope.NodePackage{
+		Dir: repo.check.Dir,
 		Nested: func(name string) bool {
 			_, err := os.Stat(full(name + "/package.json"))
 			return !errors.Is(err, fs.ErrNotExist)
@@ -104,7 +132,7 @@ func nodeChanges(repo repository, dir, base string) (scope.NodeResult, error) {
 			info, err := os.Lstat(full(name))
 			return err == nil && info.Mode()&fs.ModeSymlink != 0
 		},
-	}, repo.check.Changed.Files), nil
+	}, nil
 }
 
 // runNode runs the targets of a group of a node plan and writes the result.
@@ -138,6 +166,16 @@ func (e env) runNode(p *plan.Plan, group plan.Group, root, dir, out string) erro
 			req := node.Request{Root: root, Dir: dir, Args: v.Args}
 			for _, f := range v.Related {
 				req.Related = append(req.Related, filepath.Join(root, filepath.FromSlash(f)))
+			}
+			for _, f := range v.Files {
+				req.Files = append(req.Files, filepath.Join(root, filepath.FromSlash(f)))
+			}
+			if len(v.Files) > 0 {
+				tracked, err := gitrepo.Files(root, p.Commit)
+				if err != nil {
+					return err
+				}
+				req.Exclude = scope.NameMatches(p.Dir, v.Files, tracked)
 			}
 			for i := range v.Shards {
 				if v.Shards > 1 && plan.VitestTarget(i+1, v.Shards) == t.Name {

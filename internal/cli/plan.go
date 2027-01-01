@@ -103,7 +103,19 @@ func planCommand(e env, args []string) error {
 		}
 	}
 	build, scopeReason := []string{}, ""
-	if *scopeName == scopeChanged {
+	// With tests, only those listed run, and nothing is built.
+	var tests map[string][]string
+	if *scopeName == scopeChanged && repo.check.Scope == config.ScopeTests {
+		if tests, err = changedTests(repo, dir, *base, e.stderr); err != nil {
+			return err
+		}
+		total, all := 0, len(names)
+		names = slices.DeleteFunc(names, func(name string) bool { return len(tests[name]) == 0 })
+		for _, name := range names {
+			total += len(tests[name])
+		}
+		scopeReason = fmt.Sprintf("scope changed: %d changed tests in %d of %d targets; ", total, len(names), all)
+	} else if *scopeName == scopeChanged {
 		var why string
 		if repo.check.Scope == config.ScopeAll {
 			why = fmt.Sprintf("scope changed: all %d targets, by the scope of the check", len(names))
@@ -123,8 +135,9 @@ func planCommand(e env, args []string) error {
 	targets := make([]plan.Target, len(names))
 	var hashed []string
 	for i, name := range names {
-		targets[i].Name = name
-		if !slices.Contains(always, name) {
+		targets[i].Name, targets[i].Tests = name, tests[name]
+		// A run of some tests of a package has no hash to record.
+		if tests == nil && !slices.Contains(always, name) {
 			hashed = append(hashed, name)
 		}
 	}

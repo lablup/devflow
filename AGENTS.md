@@ -15,7 +15,7 @@ Check tooling shared by repositories. Usage and formats are in `README.md`.
 | `internal/gate/` | compares the plan with the results |
 | `internal/record/` | pass record format |
 | `internal/inputs/` | target hashes, test log checks |
-| `internal/golang/` | `go list`, `go test -json`, `go build` |
+| `internal/golang/` | `go list`, `go test -json`, `go build`, functions of test files |
 | `internal/node/` | commands of node and command checks, Vitest runs, files that the configurations name |
 | `internal/gitrepo/` | git reads |
 | `internal/jsonfile/` | JSON file reads and writes |
