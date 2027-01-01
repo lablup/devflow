@@ -23,6 +23,8 @@ Check tooling shared by repositories. Usage and formats are in `README.md`.
 | `testdata/example/` | example module of the end-to-end tests |
 | `.github/workflows/go.yml` | reusable workflow that Go repositories call: `docs/go-workflow.md` |
 | `.github/workflows/example.yml`, `.devflow.yaml` | run `go.yml` on the example module |
+| `.devflow.yaml` | also the default checks of this repository: `vet`, `test` |
+| `.githooks/pre-commit` | gofmt check of staged Go files. Enable: "Commit hook" in `README.md` |
 | `.github/workflows/node.yml` | reusable workflow that Node repositories call: `docs/node-workflow.md` |
 | `testdata/example-react/`, `.github/workflows/example-node.yml` | example package of `node.yml` and its run |
 | `docs/` | usage documents |
@@ -52,3 +54,6 @@ gofmt -l .
 go vet ./...
 go test ./...
 ```
+
+- `.githooks/pre-commit` checks the format of staged Go files only.
+- The default checks of `.devflow.yaml` are `vet` (`go vet` on the packages of the Go files) and `test` (`go test`, `scope: tests`). `example` and `example-react` are not default checks.

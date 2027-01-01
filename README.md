@@ -16,6 +16,14 @@ The reusable workflow that Node repositories call is described in [`docs/node-wo
 go install github.com/lablup/devflow/cmd/devflow@main
 ```
 
+## Commit hook
+
+To check the format of staged Go files before each commit in a clone of this repository:
+
+```sh
+git config core.hooksPath .githooks
+```
+
 ## Configuration
 
 `.devflow.yaml` at the repository root.

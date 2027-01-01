@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Rejects a commit whose added or changed Go files are not gofmt formatted.
+# It reads the staged content, not the working tree.
+# Enable with: git config core.hooksPath .githooks
+set -euo pipefail
+
+# --no-renames lists a renamed file as added, so every record has one path.
+git diff --cached --raw -z --no-renames --no-abbrev --diff-filter=AMT -- '*.go' | {
+	status=0
+	while IFS=' ' read -r -d '' _ mode _ blob _ && IFS= read -r -d '' file; do
+		# Only regular files: the blob of a symbolic link is its target path.
+		[[ $mode == 100* ]] || continue
+		if ! out=$(git cat-file blob "$blob" | gofmt -l 2>&1); then
+			printf 'pre-commit: gofmt failed on %s\n%s\n' "$file" "$out" >&2
+			status=1
+		elif [[ -n $out ]]; then
+			printf 'pre-commit: not gofmt formatted: %s\n' "$file" >&2
+			status=1
+		fi
+	done
+	exit "$status"
+}
