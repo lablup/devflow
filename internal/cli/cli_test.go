@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -165,6 +166,61 @@ func TestPlanRunGateRecord(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
+	}
+}
+
+func TestSeveralGroups(t *testing.T) {
+	dir := newRepo(t)
+	work := t.TempDir()
+	planPath, results := filepath.Join(work, "plan.json"), filepath.Join(work, "results")
+	records := filepath.Join(work, "records")
+	calc, greet, nodoc := module+"/calc", module+"/greet", module+"/nodoc"
+	// nodoc has no record: it gets the median of the other two.
+	err := record.Write(records, &record.File{
+		Version: record.Version, Check: "unit",
+		Timings: map[string]float64{calc: 900, greet: 300},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	devflow(t, dir, ExitPass, "plan", "--check", "unit", "--records", records, "--all", "--out", planPath)
+	p := readPlan(t, planPath)
+	// 1800 seconds at 420 per group are 5 groups, limited by the 3 targets.
+	var got []string
+	for _, g := range p.Groups {
+		for _, target := range g.Targets {
+			got = append(got, fmt.Sprintf("%s %s %g", g.Name, target.Name, target.EstimateSeconds))
+		}
+	}
+	want := []string{"1 " + calc + " 900", "2 " + nodoc + " 600", "3 " + greet + " 300"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("groups: %v (%s)", got, p.Reason)
+	}
+	const reason = "3 targets selected by --all, 0 skipped by pass records; " +
+		"3 groups (estimated 30.00 min in total, target 7 min per group, at most 4 groups)"
+	if p.Reason != reason {
+		t.Fatal(p.Reason)
+	}
+
+	for _, g := range p.Groups {
+		out, _ := devflow(t, dir, ExitFail, "gate", "--plan", planPath, "--results", results)
+		if !strings.Contains(out, "missing result: "+g.Targets[0].Name) {
+			t.Fatal(out)
+		}
+		devflow(t, dir, ExitPass, "run", "--plan", planPath, "--group", g.Name,
+			"--out", filepath.Join(results, g.Name+".json"))
+	}
+	devflow(t, dir, ExitPass, "gate", "--plan", planPath, "--results", results)
+
+	devflow(t, dir, ExitPass, "record", "--plan", planPath, "--results", results, "--records", records)
+	// calc has a skipped test that is not allowed, so it is not recorded.
+	r, err := record.Read(records, "unit", io.Discard)
+	if err != nil || len(r.Entries) != 2 || len(r.Timings) != 3 {
+		t.Fatalf("record: %+v, %v", r, err)
+	}
+	devflow(t, dir, ExitPass, "plan", "--check", "unit", "--records", records, "--out", planPath)
+	if p = readPlan(t, planPath); len(p.Groups) != 1 || len(p.Groups[0].Targets) != 1 || p.Groups[0].Targets[0].Name != calc {
+		t.Fatalf("groups: %+v (%s)", p.Groups, p.Reason)
 	}
 }
 

@@ -34,6 +34,9 @@ checks:
       tools:
         node: [node, --version]
       allow_skips: [example.com/example/calc.TestSkipped]
+    split:
+      max_groups: 4
+      target_minutes: 7
 ```
 
 | Key | Required | Content |
@@ -51,6 +54,8 @@ checks:
 | `checks.<name>.record.files` | no | globs of files relative to the repository root; `*` stays within one directory. The paths and content are hashed. A glob matching no regular file is an error |
 | `checks.<name>.record.tools` | no | for each tool name, the command (list of strings) that prints its version. It runs at the repository root and its output is hashed. A failing command is an error |
 | `checks.<name>.record.allow_skips` | no | tests that may be skipped in a recorded pass, as `<import path>.<test name>`; a subtest is `TestA/sub` |
+| `checks.<name>.split.max_groups` | no | largest number of groups, an integer of 1 or more. Default `4` |
+| `checks.<name>.split.target_minutes` | no | run time a group aims at, in minutes, more than 0. Default `7` |
 
 Unknown keys, duplicate keys and invalid types or values are all reported as `.devflow.yaml:line:column: message`. The location of a YAML syntax error is approximate.
 
@@ -66,7 +71,7 @@ devflow record --plan <file> --results <dir> --records <dir>
 ```
 
 - `--config-ref`: reads `.devflow.yaml` of that ref. A pull request gives its merge base. A missing ref is an error; only if the ref has no file is the working tree file read, with a notice on stderr.
-- `plan`: puts targets with a record of the same hash that passed less than 7 days ago in `recorded` and the rest in one group (`1`). `--all` ignores every record.
+- `plan`: puts targets with a record of the same hash that passed less than 7 days ago in `recorded` and splits the rest into groups ("Groups" below). `--all` ignores the pass records (`entries`) but still uses `timings`.
 - `--input`: hashes a value the results depend on, such as a database image. It is written into the plan, so do not give secrets.
 - `run`: runs what the plan says without reading `.devflow.yaml`. The commit of the plan must be checked out. The `go test` output goes to stdout, followed by one line per target that is not recorded, with the reason. On failure it writes the result file, then exits 1. It adds `-count=1` and `-exec` to `go test`, and gives the tests a temporary directory of their own, removed afterwards.
 - `gate`: passes only if every planned target has exactly one `pass` result and no result has an `error`. It reads every `*.json` below the results directory. A plan without groups passes without results.
@@ -78,6 +83,20 @@ devflow record --plan <file> --results <dir> --records <dir>
 | 0 | passed |
 | 1 | check failed |
 | 2 | usage, configuration or input error |
+
+## Groups
+
+`plan` picks the number of groups from past run times and divides the targets.
+
+- The estimate of a target (`estimate_seconds`) is its value in `timings` of the `--records` record.
+- A timing below 0 or above 86400 seconds counts as missing.
+- A target without a timing gets the median of the selected targets that have one; if none has, the median of all `timings`; else 0.
+- The number of groups is `min(max_groups, ceil(total estimate / target_minutes))`, at least 1 with targets and at most the number of targets.
+- Targets go, longest first, into the group with the smallest total. Equal times go by name, equal totals to the earlier group. Empty groups are filled first.
+- Groups are numbered from `1`, and their targets are sorted by name. The same input gives the same plan.
+- Without selected targets `groups` is `[]`.
+- `reason` gives the number of groups, the total estimate, the target time and the limit.
+- The tests of one package are not split.
 
 ## Pass records
 
@@ -133,7 +152,7 @@ A file with an unknown field is an error.
   "version": 2,
   "check": "unit",
   "commit": "<commit>",
-  "reason": "1 targets selected, 1 skipped by pass records",
+  "reason": "1 targets selected, 1 skipped by pass records; 1 groups (estimated 0.00 min in total, target 7 min per group, at most 4 groups)",
   "kind": "go",
   "dir": ".",
   "args": [],
@@ -151,7 +170,7 @@ A file with an unknown field is an error.
 }
 ```
 
-`recorded` lists the targets skipped because of a pass record. `record` holds the names of environment variables only. The `hash` of a target that is never recorded is `""`. `estimate_seconds` is still 0.
+`recorded` lists the targets skipped because of a pass record. `record` holds the names of environment variables only. The `hash` of a target that is never recorded is `""`. `estimate_seconds` is the expected run time in seconds.
 
 ### Result
 

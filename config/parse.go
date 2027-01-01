@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"path"
 	"regexp"
 	"slices"
@@ -179,6 +180,7 @@ func (p *parser) check(n *yaml.Node, what string) Check {
 	check := Check{
 		Dir: ".", Packages: []string{"./..."}, Args: []string{}, Always: []string{},
 		Record: Record{Env: []string{}, Files: []string{}, Tools: map[string][]string{}, AllowSkips: []string{}},
+		Split:  Split{MaxGroups: DefaultMaxGroups, TargetMinutes: DefaultTargetMinutes},
 	}
 	hasKind := false
 	ok := p.mapping(n, what, func(key, value *yaml.Node) bool {
@@ -211,6 +213,8 @@ func (p *parser) check(n *yaml.Node, what string) Check {
 			check.Always = p.patterns(value, field)
 		case "record":
 			p.record(value, field, &check.Record)
+		case "split":
+			p.split(value, field, &check.Split)
 		default:
 			return false
 		}
@@ -220,6 +224,31 @@ func (p *parser) check(n *yaml.Node, what string) Check {
 		p.fail(n, "%s.kind is required", what)
 	}
 	return check
+}
+
+func (p *parser) split(n *yaml.Node, what string, split *Split) {
+	p.mapping(n, what, func(key, value *yaml.Node) bool {
+		field := what + "." + key.Value
+		switch key.Value {
+		case "max_groups":
+			var v int
+			if value.ShortTag() != "!!int" || value.Decode(&v) != nil || v < 1 {
+				p.fail(value, "%s must be an integer of 1 or more", field)
+			}
+			split.MaxGroups = v
+		case "target_minutes":
+			var v float64
+			tag := value.ShortTag()
+			// !(v > 0) also rejects NaN.
+			if (tag != "!!int" && tag != "!!float") || value.Decode(&v) != nil || !(v > 0) || math.IsInf(v, 1) {
+				p.fail(value, "%s must be a number greater than 0", field)
+			}
+			split.TargetMinutes = v
+		default:
+			return false
+		}
+		return true
+	})
 }
 
 // patterns reads a list of `go list` patterns.

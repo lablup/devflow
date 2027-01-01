@@ -18,6 +18,7 @@ func TestParse(t *testing.T) {
 		Checks: map[string]Check{"unit": {
 			Kind: KindGo, Dir: ".", Packages: []string{"./..."}, Args: []string{}, Always: []string{},
 			Record: Record{Env: []string{}, Files: []string{}, Tools: map[string][]string{}, AllowSkips: []string{}},
+			Split:  Split{MaxGroups: 4, TargetMinutes: 7},
 		}},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -38,6 +39,47 @@ func TestParseRecord(t *testing.T) {
 	check := got.Checks["unit"]
 	if !reflect.DeepEqual(check.Record, want) || !reflect.DeepEqual(check.Always, []string{"./e2e/..."}) {
 		t.Fatalf("got %+v", check)
+	}
+}
+
+func TestParseSplit(t *testing.T) {
+	for in, want := range map[string]Split{
+		"{}":                                  {MaxGroups: 4, TargetMinutes: 7},
+		"{max_groups: 1}":                     {MaxGroups: 1, TargetMinutes: 7},
+		"{target_minutes: 2.5}":               {MaxGroups: 4, TargetMinutes: 2.5},
+		"{max_groups: 9, target_minutes: 10}": {MaxGroups: 9, TargetMinutes: 10},
+	} {
+		got, err := Parse([]byte("version: 1\nchecks:\n  u:\n    kind: go\n    split: " + in + "\n"))
+		if err != nil {
+			t.Fatalf("%s: %v", in, err)
+		}
+		if split := got.Checks["u"].Split; split != want {
+			t.Errorf("%s: got %+v, want %+v", in, split, want)
+		}
+	}
+}
+
+func TestParseSplitErrors(t *testing.T) {
+	const prefix = "version: 1\nchecks:\n  u:\n    kind: go\n    split:\n"
+	groups := ".devflow.yaml:6:19: checks.u.split.max_groups must be an integer of 1 or more"
+	minutes := ".devflow.yaml:6:23: checks.u.split.target_minutes must be a number greater than 0"
+	for in, want := range map[string]string{
+		"      max_groups: 0":        groups,
+		"      max_groups: -1":       groups,
+		"      max_groups: 1.5":      groups,
+		"      max_groups: '2'":      groups,
+		"      target_minutes: 0":    minutes,
+		"      target_minutes: -3":   minutes,
+		"      target_minutes: .nan": minutes,
+		"      target_minutes: .inf": minutes,
+		"      target_minutes: 7m":   minutes,
+		"      other: 1":             `.devflow.yaml:6:7: checks.u.split: unknown key "other"`,
+		"      - 1":                  ".devflow.yaml:6:7: checks.u.split must be a mapping",
+	} {
+		_, err := Parse([]byte(prefix + in + "\n"))
+		if err == nil || err.Error() != want {
+			t.Errorf("%q: got %v, want %s", in, err, want)
+		}
 	}
 }
 

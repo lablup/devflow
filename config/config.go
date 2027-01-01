@@ -38,7 +38,23 @@ type Check struct {
 	Always []string
 	// Record holds the inputs of the targets that the sources do not show.
 	Record Record
+	// Split is how the targets are divided into groups.
+	Split Split
 }
+
+// Split limits the number of groups of a check.
+type Split struct {
+	// MaxGroups is the largest number of groups, at least 1.
+	MaxGroups int
+	// TargetMinutes is the run time a group aims at, more than 0.
+	TargetMinutes float64
+}
+
+// Defaults of Split.
+const (
+	DefaultMaxGroups     = 4
+	DefaultTargetMinutes = 7
+)
 
 // Record is what a pass record depends on besides the sources.
 type Record struct {

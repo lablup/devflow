@@ -48,13 +48,13 @@ func planCommand(e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	entries := map[string]record.Entry{}
+	entries, timings := map[string]record.Entry{}, map[string]float64{}
 	if *records != "" {
 		f, err := record.Read(e.path(*records), *check, e.stderr)
 		if err != nil {
 			return err
 		}
-		entries = f.Entries
+		entries, timings = f.Entries, f.Timings
 	}
 	dir, err := golang.ModuleDir(repo.root, repo.check.Dir)
 	if err != nil {
@@ -102,16 +102,19 @@ func planCommand(e env, args []string) error {
 		}
 	}
 	selection := plan.Select(targets, entries, e.now(), *all)
+	// --all ignores the entries only: the timings still apply.
+	plan.Estimate(selection.Targets, timings)
+	groups, why := plan.Split(selection.Targets, repo.check.Split)
 	p := plan.Plan{
 		Version:  plan.Version,
 		Check:    *check,
 		Commit:   repo.commit,
-		Reason:   selection.Reason,
+		Reason:   selection.Reason + "; " + why,
 		Kind:     repo.check.Kind,
 		Dir:      repo.check.Dir,
 		Args:     repo.check.Args,
 		Record:   settings,
-		Groups:   plan.Split(selection.Targets),
+		Groups:   groups,
 		Recorded: selection.Recorded,
 	}
 	if *out == "" {
