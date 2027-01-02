@@ -10,6 +10,8 @@ The reusable workflow that Go repositories call is described in [`docs/go-workfl
 
 The reusable workflow that Node repositories call is described in [`docs/node-workflow.md`](docs/node-workflow.md).
 
+`devflow lint-config` compares the `.golangci.yml` of a repository with the shared lint rules: [`docs/lint-rules.md`](docs/lint-rules.md).
+
 ## Install
 
 ```sh
@@ -72,6 +74,7 @@ checks:
 | `version` | yes | `1` |
 | `repo.merge_bases` | no | list of strings |
 | `repo.required_checks` | no | list of strings |
+| `lint.exceptions.<rule>` | no | why the repository does not follow that shared lint rule, a non-empty string. Rule names: [`docs/lint-rules.md`](docs/lint-rules.md), checked by `lint-config` |
 | `checks.<name>` | no | a check. The name starts with a letter or digit and has up to 100 letters, digits, `.`, `_` or `-`. Names cannot differ only in case |
 | `checks.<name>.kind` | yes | `go`, `node` or `command` |
 | `checks.<name>.dir` | no | module directory. Default `.`, inside the repository |
@@ -166,8 +169,10 @@ devflow build --plan <file> --out <file>
 devflow gate --plan <file> --results <dir>
 devflow record --plan <file> --results <dir> --records <dir>
 devflow verify [--base <git ref>] [<check>...]
+devflow lint-config [--config <file>]
 ```
 
+- `lint-config`: compares `--config` (default `.golangci.yml` at the repository root, otherwise relative to the working directory) with the shared lint rules, with `lint.exceptions` of the working tree `.devflow.yaml` if there is one. It exits 1 if a rule is not followed or an exception is not needed ([`docs/lint-rules.md`](docs/lint-rules.md)).
 - `--config-ref`: reads `.devflow.yaml` of that ref. A pull request gives its base commit. A missing ref is an error; only if the ref has no file is the working tree file read, with a notice on stderr.
 - `plan`: puts targets with a record of the same hash that passed less than 7 days ago in `recorded` and splits the rest into groups ("Groups" below). `--all` ignores the pass records (`entries`) but still uses `timings`.
 - `--scope`: the default `all` is every target. `changed` needs `--base` and keeps the targets of "Changed scope". `--base` is for `changed` only.

@@ -253,3 +253,24 @@ func TestParseOutsideErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestParseLint(t *testing.T) {
+	cfg, err := Parse([]byte("version: 1\nlint:\n  exceptions:\n    bodyclose: no HTTP client\n"))
+	if err != nil || cfg.Lint.Exceptions["bodyclose"] != "no HTTP client" {
+		t.Fatalf("%+v, %v", cfg, err)
+	}
+	for in, want := range map[string]string{
+		"lint: []":                         "2:7: lint must be a mapping",
+		"lint: {other: 1}":                 `2:8: lint: unknown key "other"`,
+		"lint: {exceptions: [a]}":          "2:20: lint.exceptions must be a mapping",
+		"lint: {exceptions: {a: ''}}":      "2:24: lint.exceptions.a must be a non-empty string",
+		"lint: {exceptions: {a: ' '}}":     "2:24: lint.exceptions.a must be a non-empty string",
+		"lint: {exceptions: {a: 1}}":       "2:24: lint.exceptions.a must be a non-empty string",
+		"lint: {exceptions: {a: b, a: c}}": `2:27: lint.exceptions: duplicate key "a"`,
+	} {
+		_, err := Parse([]byte("version: 1\n" + in + "\n"))
+		if err == nil || err.Error() != ".devflow.yaml:"+want {
+			t.Errorf("%q: got %v, want %s", in, err, want)
+		}
+	}
+}

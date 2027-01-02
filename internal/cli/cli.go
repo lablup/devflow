@@ -44,11 +44,13 @@ var commands = map[string]func(env, []string) error{
 	"gate":   gateCommand,
 	"record": recordCommand,
 	"verify": verifyCommand,
+
+	"lint-config": lintConfigCommand,
 	// Used by `devflow run` only.
 	testExec: testExecCommand,
 }
 
-const usage = "usage: devflow <plan|run|build|gate|record|verify> [flags]"
+const usage = "usage: devflow <plan|run|build|gate|record|verify|lint-config> [flags]"
 
 // Run executes a command line in dir and returns the exit code.
 func Run(dir string, args []string, stdout, stderr io.Writer) int {
