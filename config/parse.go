@@ -133,6 +133,8 @@ func (p *parser) config(n *yaml.Node) *Config {
 			cfg.Repo = p.repo(value)
 		case "checks":
 			p.checks(value, cfg.Checks)
+		case "lint":
+			cfg.Lint = p.lint(value)
 		default:
 			return false
 		}
@@ -158,6 +160,28 @@ func (p *parser) repo(n *yaml.Node) Repo {
 		return true
 	})
 	return repo
+}
+
+func (p *parser) lint(n *yaml.Node) Lint {
+	var lint Lint
+	p.mapping(n, "lint", func(key, value *yaml.Node) bool {
+		if key.Value != "exceptions" {
+			return false
+		}
+		lint.Exceptions = map[string]string{}
+		p.mapping(value, "lint.exceptions", func(name, reason *yaml.Node) bool {
+			what := "lint.exceptions." + name.Value
+			if v, ok := p.str(reason, what); ok {
+				if strings.TrimSpace(v) == "" {
+					p.fail(reason, "%s must be a non-empty string", what)
+				}
+				lint.Exceptions[name.Value] = v
+			}
+			return true
+		})
+		return true
+	})
+	return lint
 }
 
 func (p *parser) checks(n *yaml.Node, checks map[string]Check) {

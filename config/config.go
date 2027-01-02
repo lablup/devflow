@@ -38,6 +38,14 @@ type Config struct {
 	Version int
 	Repo    Repo
 	Checks  map[string]Check
+	Lint    Lint
+}
+
+// Lint holds the settings of `devflow lint-config`.
+type Lint struct {
+	// Exceptions maps the name of a shared lint rule that the repository does
+	// not follow to the reason. The names are not validated here.
+	Exceptions map[string]string
 }
 
 // Repo holds the repository settings.
