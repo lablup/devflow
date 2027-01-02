@@ -24,11 +24,18 @@ const pluginName = "devflow"
 // Module plugins belong to it too.
 var standardLinters = []string{"errcheck", "govet", "ineffassign", "staticcheck", "unused"}
 
+// slowLinters are the linters of the rules that linters.fast-only drops: those
+// that golangci-lint marks as slow, mostly because they need type information.
+var slowLinters = []string{
+	"bodyclose", "errcheck", "exhaustive", "forbidigo", "govet", "revive", "rowserrcheck", "staticcheck", "unused", pluginName,
+}
+
 // golangci is the part of a .golangci.yml the rules read. Other keys are ignored.
 type golangci struct {
 	Version string `yaml:"version"`
 	Linters struct {
 		Default    string         `yaml:"default"`
+		FastOnly   bool           `yaml:"fast-only"`
 		Enable     []string       `yaml:"enable"`
 		Disable    []string       `yaml:"disable"`
 		Settings   linterSettings `yaml:"settings"`
@@ -55,6 +62,13 @@ type linterSettings struct {
 	Exhaustive struct {
 		Check                      []string `yaml:"check"`
 		DefaultSignifiesExhaustive bool     `yaml:"default-signifies-exhaustive"`
+		ExplicitExhaustive         bool     `yaml:"explicit-exhaustive"`
+		ExplicitExhaustiveSwitch   bool     `yaml:"explicit-exhaustive-switch"`
+		ExplicitExhaustiveMap      bool     `yaml:"explicit-exhaustive-map"`
+		OnlyTypes                  []string `yaml:"only-types"`
+		PackageScopeOnly           bool     `yaml:"package-scope-only"`
+		OnlyIotaConstants          bool     `yaml:"only-iota-constants"`
+		DisregardConstantsBitwise  bool     `yaml:"disregard-constants-bitwise"`
 	} `yaml:"exhaustive"`
 	Revive struct {
 		Rules []reviveRule `yaml:"rules"`

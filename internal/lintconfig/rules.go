@@ -16,6 +16,9 @@ type rule struct {
 	// prefix starts the text of the reports of this rule alone, as
 	// "<prefix>: ", if the linter reports several rules.
 	prefix string
+	// messages returns texts that reports of the rule have, for a rule whose
+	// exclusions are matched against them.
+	messages func(c *golangci) []string
 	// check returns what the settings of the linter lack, or "".
 	check func(c *golangci) string
 }
@@ -38,7 +41,7 @@ var rules = slices.Concat(
 		{name: "gochecknoinits", linter: "gochecknoinits"},
 		{name: "nolintlint", linter: "nolintlint", check: nolintlint},
 		{name: "exhaustive", linter: "exhaustive", check: exhaustive},
-		{name: "argument-limit", linter: "revive", prefix: "argument-limit", check: argumentLimit},
+		{name: "argument-limit", linter: "revive", messages: argumentLimitMessages, check: argumentLimit},
 		{name: "uuid-v4", linter: "forbidigo", check: forbids("github.com/google/uuid", "uuid", "New", "NewRandom", "NewString", "NewRandomFromReader")},
 		{name: "error-boundaries", linter: "forbidigo", check: forbids("errors", "errors", "Is", "As", "AsType")},
 		{name: "layer-imports", linter: "depguard", check: layerImports},
@@ -95,6 +98,8 @@ func (c *golangci) problem(r rule) string {
 		return "the devflow plugin is not declared; set linters.settings.custom.devflow.type to module"
 	case !c.enabled(r.linter):
 		return "linter " + r.linter + " is off; add it to linters.enable and keep it out of linters.disable"
+	case c.Linters.FastOnly && slices.Contains(slowLinters, r.linter):
+		return "linters.fast-only: true drops linter " + r.linter + "; remove fast-only"
 	}
 	if r.check != nil {
 		if problem := r.check(c); problem != "" {
@@ -117,7 +122,12 @@ func (c *golangci) excluded(r rule) bool {
 		if !slices.Contains(e.linters, r.linter) {
 			return false
 		}
-		if e.text == nil || r.prefix == "" {
+		switch {
+		case e.text == nil:
+			return true
+		case r.messages != nil:
+			return slices.ContainsFunc(r.messages(c), e.text.MatchString)
+		case r.prefix == "":
 			return true
 		}
 		only := onlyPrefix(e.text.String())
@@ -174,8 +184,23 @@ func exhaustive(c *golangci) string {
 	if !slices.Contains(s.Check, "switch") || !slices.Contains(s.Check, "mapliteral") && !slices.Contains(s.Check, "map") {
 		problems = append(problems, "set check to [switch, mapliteral]")
 	}
-	if s.DefaultSignifiesExhaustive {
-		problems = append(problems, "do not set default-signifies-exhaustive to true")
+	// Each of these leaves switches, maps or constants unchecked.
+	for _, narrowing := range []struct {
+		key string
+		set bool
+	}{
+		{"default-signifies-exhaustive", s.DefaultSignifiesExhaustive},
+		{"explicit-exhaustive", s.ExplicitExhaustive},
+		{"explicit-exhaustive-switch", s.ExplicitExhaustiveSwitch},
+		{"explicit-exhaustive-map", s.ExplicitExhaustiveMap},
+		{"only-types", len(s.OnlyTypes) > 0},
+		{"package-scope-only", s.PackageScopeOnly},
+		{"only-iota-constants", s.OnlyIotaConstants},
+		{"disregard-constants-bitwise", s.DisregardConstantsBitwise},
+	} {
+		if narrowing.set {
+			problems = append(problems, "remove "+narrowing.key)
+		}
 	}
 	if len(problems) == 0 {
 		return ""
@@ -183,15 +208,21 @@ func exhaustive(c *golangci) string {
 	return "in linters.settings.exhaustive, " + strings.Join(problems, ", ")
 }
 
-func argumentLimit(c *golangci) string {
-	const want = "linters.settings.revive.rules needs argument-limit with arguments: [4] or less"
+// argumentLimitRule returns the argument-limit entry golangci-lint applies,
+// the last one of the name, or nil.
+func argumentLimitRule(c *golangci) *reviveRule {
 	var found *reviveRule
-	// golangci-lint keeps the last rule of a name.
 	for _, r := range c.Linters.Settings.Revive.Rules {
 		if r.Name == "argument-limit" {
 			found = &r
 		}
 	}
+	return found
+}
+
+func argumentLimit(c *golangci) string {
+	const want = "linters.settings.revive.rules needs argument-limit with arguments: [4] or less"
+	found := argumentLimitRule(c)
 	switch {
 	case found == nil:
 		return want + "; it is not listed"
@@ -208,6 +239,19 @@ func argumentLimit(c *golangci) string {
 		return want + "; it is " + strconv.Itoa(limit)
 	}
 	return ""
+}
+
+// argumentLimitMessages are the texts of the reports of functions with up to
+// 32 arguments over the limit. It is called for a configuration that passes
+// argumentLimit only.
+func argumentLimitMessages(c *golangci) []string {
+	limit, _ := argumentLimitRule(c).Arguments[0].(int)
+	prefix := "argument-limit: maximum number of arguments per function exceeded; max " + strconv.Itoa(limit) + " but got "
+	messages := make([]string, 32)
+	for i := range messages {
+		messages[i] = prefix + strconv.Itoa(limit+1+i)
+	}
+	return messages
 }
 
 // forbids checks that forbidigo reports every function of the package.

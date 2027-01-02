@@ -13,7 +13,7 @@ devflow lint-config [--config <file>]
 
 ## Rules
 
-A linter is on if `linters.enable` lists it, or if `linters.default` includes it (`standard` without the key, or `all`), and `linters.disable` does not list it. With `fast`, only `linters.enable` counts.
+A linter is on if `linters.enable` lists it, or if `linters.default` includes it (`standard` without the key, or `all`), and `linters.disable` does not list it. With `fast`, only `linters.enable` counts. `linters.fast-only: true` turns off the slow linters, even enabled ones: every linter of the rules but `depguard`, `gochecknoinits`, `ineffassign` and `nolintlint`. The formatters stay on.
 
 | Rule | Checked | Chosen by the repository |
 |---|---|---|
@@ -21,7 +21,7 @@ A linter is on if `linters.enable` lists it, or if `linters.default` includes it
 | `errcheck`, `govet`, `ineffassign`, `staticcheck`, `unused` | the linter is on | linter settings |
 | `bodyclose`, `rowserrcheck`, `gochecknoinits` | the linter is on | linter settings |
 | `nolintlint` | on, with `require-specific` and `require-explanation` true and `allow-no-explanation` empty | `allow-unused` |
-| `exhaustive` | on, `check` has `switch` and `mapliteral`, `default-signifies-exhaustive` is not true | ignored types and members |
+| `exhaustive` | on, `check` has `switch` and `mapliteral`, and no setting narrows what is checked: `default-signifies-exhaustive`, `explicit-exhaustive` (and `-switch`, `-map`), `only-types`, `package-scope-only`, `only-iota-constants`, `disregard-constants-bitwise` | `ignore-types`, `ignore-constants` |
 | `argument-limit` | `revive` is on, and its `argument-limit` rule is listed, not disabled, with a limit of 4 or less | a lower limit, other revive rules |
 | `uuid-v4` | `forbidigo` is on with `analyze-types: true` and reports `uuid.New`, `NewRandom`, `NewString` and `NewRandomFromReader` of `github.com/google/uuid` | patterns and messages |
 | `error-boundaries` | the same for `errors.Is`, `As` and `AsType` of `errors` | patterns, messages, paths where they are allowed |
@@ -38,7 +38,8 @@ A linter is on if `linters.enable` lists it, or if `linters.default` includes it
 
 An entry of `linters.exclusions.rules` without `path`, `path-except` and `source` covers every file, so it turns rules of its linters off:
 
-- `devflow` and `revive`: a `text` that starts with `<name>:` turns off the rule of that name only.
+- `devflow`: a `text` that starts with `<name>:` turns off the rule of that name only.
+- `revive`: `text` is matched against the `argument-limit` message, `argument-limit: maximum number of arguments per function exceeded; max 4 but got 5`, with up to 32 arguments over the limit.
 - `forbidigo`: `text` is matched against the message of each forbidden function, and only the matching reports are off.
 - Any other `text`, or none, turns off every rule of the linter.
 
@@ -132,6 +133,7 @@ lint:
 ## Not compared
 
 - Exclusions with `path`, `path-except` or `source`, `linters.exclusions.presets`, `paths` and `paths-except`, `formatters.exclusions`, `issues`, `severity`, `run` and `//nolint` comments.
+- `ignore-types` and `ignore-constants` of `exhaustive`, and the settings of other linters that the table does not name.
 - The content of `depguard` rules, except the `embed` entry, and the paths of any rule.
 - The settings of the `devflow` analyzers, except `disable`, `concretetype.types` and `siblingimport.groups`. `concretetype.remaining` is not compared.
 - Linters, custom plugins and settings that the repository adds. Unknown keys are ignored.

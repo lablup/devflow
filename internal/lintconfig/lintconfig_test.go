@@ -131,6 +131,7 @@ func TestMissingRule(t *testing.T) {
 }
 
 func TestSettings(t *testing.T) {
+	const exhaustiveCheck = "      check: [switch, mapliteral]\n"
 	verify(t, map[string]change{
 		"limit of 5":           {old: "arguments: [4]", replacement: "arguments: [5]", want: []string{"argument-limit"}},
 		"lower limit":          {old: "arguments: [4]", replacement: "arguments: [3]"},
@@ -141,6 +142,17 @@ func TestSettings(t *testing.T) {
 		"allowed unexplained":  {old: "require-explanation: true", replacement: "require-explanation: true\n      allow-no-explanation: [lll]", want: []string{"nolintlint"}},
 		"switch only":          {old: "check: [switch, mapliteral]", replacement: "check: [switch]", want: []string{"exhaustive"}},
 		"default is enough":    {old: "check: [switch, mapliteral]", replacement: "check: [switch, mapliteral]\n      default-signifies-exhaustive: true", want: []string{"exhaustive"}},
+		"explicit only":        {old: exhaustiveCheck, replacement: exhaustiveCheck + "      explicit-exhaustive: true\n", want: []string{"exhaustive"}},
+		"explicit switch only": {old: exhaustiveCheck, replacement: exhaustiveCheck + "      explicit-exhaustive-switch: true\n", want: []string{"exhaustive"}},
+		"explicit map only":    {old: exhaustiveCheck, replacement: exhaustiveCheck + "      explicit-exhaustive-map: true\n", want: []string{"exhaustive"}},
+		"only some types":      {old: exhaustiveCheck, replacement: exhaustiveCheck + "      only-types: [Color]\n", want: []string{"exhaustive"}},
+		"package scope only":   {old: exhaustiveCheck, replacement: exhaustiveCheck + "      package-scope-only: true\n", want: []string{"exhaustive"}},
+		"iota only":            {old: exhaustiveCheck, replacement: exhaustiveCheck + "      only-iota-constants: true\n", want: []string{"exhaustive"}},
+		"no bit flags":         {old: exhaustiveCheck, replacement: exhaustiveCheck + "      disregard-constants-bitwise: true\n", want: []string{"exhaustive"}},
+		"ignored types":        {old: exhaustiveCheck, replacement: exhaustiveCheck + "      ignore-types: [Color]\n      ignore-constants: [Red]\n"},
+		"fast only": {old: "default: standard\n", replacement: "default: standard\n  fast-only: true\n", want: []string{
+			"errcheck", "govet", "staticcheck", "unused", "bodyclose", "rowserrcheck", "exhaustive", "argument-limit", "uuid-v4", "error-boundaries",
+			"globalstate", "deferrelease", "resultcount", "packagevar", "blankimport", "goroutine", "anyuse", "concretetype", "siblingimport"}},
 		"source text only":     {old: "analyze-types: true", replacement: "analyze-types: false", want: []string{"uuid-v4", "error-boundaries"}},
 		"other package":        {old: `pkg: ^github\.com/google/uuid$`, replacement: "pkg: ^example.com/uuid$", want: []string{"uuid-v4"}},
 		"any package":          {old: "          pkg: ^errors$\n"},
@@ -175,6 +187,9 @@ func TestExclusions(t *testing.T) {
 		"another analyzer":      add("{linters: [devflow], text: '^ownrule:'}"),
 		"any analyzer": add("{linters: [devflow], text: 'globalstate|write'}",
 			"globalstate", "deferrelease", "resultcount", "packagevar", "blankimport", "goroutine", "anyuse", "concretetype", "siblingimport"),
+		"other revive message": add("{linters: [revive], text: 'should have comment'}"),
+		"limit message":        add("{linters: [revive], text: 'maximum number of arguments'}", "argument-limit"),
+		"limit of one count":   add("{linters: [revive], text: 'max 4 but got 5'}", "argument-limit"),
 		"another revive rule":  add("{linters: [revive], text: '^exported:'}"),
 		"the revive rule":      add("{linters: [revive], text: '^argument-limit:'}", "argument-limit"),
 		"one function":         add("{linters: [forbidigo], text: 'uuid\\.NewString'}", "uuid-v4"),
