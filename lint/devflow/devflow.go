@@ -7,6 +7,7 @@ package devflow
 import (
 	"fmt"
 	"regexp"
+	"slices"
 
 	"github.com/golangci/plugin-module-register/register"
 	"golang.org/x/tools/go/analysis"
@@ -18,7 +19,14 @@ import (
 const Name = "devflow"
 
 type settings struct {
-	Forbid []rules.Forbidden `json:"forbid"`
+	Forbid      []rules.Forbidden   `json:"forbid"`
+	BlankImport blankImportSettings `json:"blankimport"`
+	// Disable lists the names of the analyzers that do not run.
+	Disable []string `json:"disable"`
+}
+
+type blankImportSettings struct {
+	Allow []string `json:"allow"`
 }
 
 type plugin struct {
@@ -31,13 +39,55 @@ func New(raw any) (register.LinterPlugin, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", Name, err)
 	}
-	if err := validate(s.Forbid); err != nil {
+	if err := validate(s); err != nil {
 		return nil, fmt.Errorf("%s: %w", Name, err)
 	}
 	return plugin{settings: s}, nil
 }
 
-func validate(forbid []rules.Forbidden) error {
+// analyzers returns every analyzer, the disabled ones included.
+func analyzers(s settings) []*analysis.Analyzer {
+	return []*analysis.Analyzer{
+		rules.GlobalState(s.Forbid),
+		rules.DeferRelease(),
+		rules.ResultCount(),
+		rules.BlankImport(s.BlankImport.Allow),
+	}
+}
+
+func validate(s settings) error {
+	if err := validateForbid(s.Forbid); err != nil {
+		return err
+	}
+	if err := validateList("blankimport.allow", s.BlankImport.Allow); err != nil {
+		return err
+	}
+	if err := validateList("disable", s.Disable); err != nil {
+		return err
+	}
+	all := analyzers(s)
+	for i, name := range s.Disable {
+		if !slices.ContainsFunc(all, func(a *analysis.Analyzer) bool { return a.Name == name }) {
+			return fmt.Errorf("disable[%d]: unknown analyzer %q", i, name)
+		}
+	}
+	return nil
+}
+
+// validateList rejects empty and repeated values.
+func validateList(key string, values []string) error {
+	for i, v := range values {
+		switch {
+		case v == "":
+			return fmt.Errorf("%s[%d]: empty value", key, i)
+		case slices.Contains(values[:i], v):
+			return fmt.Errorf("%s[%d]: %q is listed twice", key, i, v)
+		}
+	}
+	return nil
+}
+
+func validateForbid(forbid []rules.Forbidden) error {
 	const (
 		element    = `[A-Za-z0-9_.~+\-]+`
 		identifier = `[\pL_][\pL\pN_]*`
@@ -62,7 +112,9 @@ func validate(forbid []rules.Forbidden) error {
 }
 
 func (p plugin) BuildAnalyzers() ([]*analysis.Analyzer, error) {
-	return []*analysis.Analyzer{rules.GlobalState(p.settings.Forbid)}, nil
+	return slices.DeleteFunc(analyzers(p.settings), func(a *analysis.Analyzer) bool {
+		return slices.Contains(p.settings.Disable, a.Name)
+	}), nil
 }
 
 func (plugin) GetLoadMode() string {
