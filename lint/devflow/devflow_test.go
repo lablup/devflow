@@ -87,6 +87,39 @@ func TestBlankImportAllow(t *testing.T) {
 	analysistest.Run(t, testdata, analyzers[i], "blankimport")
 }
 
+// The directory settings reach the analyzers.
+func TestDirectorySettings(t *testing.T) {
+	plugin, err := devflow.New(map[string]any{
+		"packagevar": map[string]any{"embed": dirs("packagevar/embedded")},
+		"goroutine":  map[string]any{"allow": dirs("goroutine/allowed")},
+		"anyuse": map[string]any{
+			"check": dirs("anyuse/checked/..."),
+			"allow": dirs("anyuse/checked/boundary"),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	analyzers, err := plugin.BuildAnalyzers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	testdata, err := filepath.Abs("../rules/testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, packages := range map[string][]string{
+		"packagevar": {"packagevar/embedded", "packagevar/noembed"},
+		"goroutine":  {"goroutine/allowed", "goroutine/start"},
+		"anyuse":     {"anyuse/checked", "anyuse/checked/boundary", "anyuse/unchecked"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			i := slices.IndexFunc(analyzers, func(a *analysis.Analyzer) bool { return a.Name == name })
+			analysistest.Run(t, testdata, analyzers[i], packages...)
+		})
+	}
+}
+
 func TestNew(t *testing.T) {
 	for name, settings := range map[string]any{
 		"no settings": nil,
