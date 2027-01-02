@@ -76,6 +76,8 @@ violations: [
 
 `from` and `to` are one file each, relative to `root`, with or without the extension. A folder or a glob does not cover the files in it. `reason` is required.
 
+An import does not tell `Table.tsx` from `Table/index.ts`, so a `to` of `Table` or `Table/index.ts` covers both. A `from` of `Table` does not cover `Table/index.ts`.
+
 A listed import is not reported, whether it goes to a higher layer, breaks `folderOrder`, crosses `isolated` or imports `packageEntry`. A file in no layer is reported even when listed. An entry that no longer matches an import is not reported.
 
 ## Cache

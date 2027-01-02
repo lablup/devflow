@@ -260,6 +260,8 @@ ruleTester.run("folder-direction with listed violations", rule, {
   invalid: [
     // Another file of the same folders.
     listed.fails("helper/c.ts", "import x from '../widgets/A'", "upward"),
+    // The entry `helper/a` names a file, not the index file of the folder.
+    listed.fails("helper/a/index.ts", "import x from '../../widgets/A'", "upward"),
     listed.fails("helper/a.ts", "import x from '../widgets/B'", "upward"),
     listed.fails("helper/b.ts", "import x from '../widgets/Table/Row'", "upward"),
     listed.fails(
