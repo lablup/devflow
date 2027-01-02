@@ -29,6 +29,7 @@ Check tooling shared by repositories. Usage and formats are in `README.md`.
 | `.github/workflows/node.yml` | reusable workflow that Node repositories call: `docs/node-workflow.md` |
 | `testdata/example-react/`, `.github/workflows/example-node.yml` | example package of `node.yml` and its run |
 | `eslint/`, `package.json` | ESLint plugin `devflow`, installed from git by the root `package.json`. Usage and rules: `eslint/README.md` |
+| `.github/workflows/eslint-plugin.yml` | runs the tests of `eslint/` through `node.yml` |
 | `docs/` | usage documents |
 
 ## Rules
@@ -58,4 +59,4 @@ go test ./...
 ```
 
 - `.githooks/pre-commit` checks the format of staged Go files only.
-- The default checks of `.devflow.yaml` are `vet` (`go vet` on the packages of the Go files) and `test` (`go test`, `scope: tests`); `go run ./cmd/devflow verify` runs them on the committed changes. `example` and `example-react` are not default checks.
+- The default checks of `.devflow.yaml` are `vet` (`go vet` on the packages of the Go files) and `test` (`go test`, `scope: tests`); `go run ./cmd/devflow verify` runs them on the committed changes. `example`, `example-react` and `eslint-plugin` are not default checks.

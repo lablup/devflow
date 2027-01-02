@@ -20,6 +20,11 @@ checks:
     record:
       # A skip that is not listed keeps the package out of the records.
       allow_skips: [example.com/example/calc.TestSkipped]
+  eslint-plugin:
+    kind: node
+    dir: eslint/test
+    commands:
+      test: [node, --test]
   example-react:
     kind: node
     dir: testdata/example-react

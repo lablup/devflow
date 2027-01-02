@@ -1,0 +1,33 @@
+name: eslint-plugin
+
+# Runs the tests of the ESLint plugin through node.yml. It runs only when the
+# plugin, its check or the workflows it uses change, to save runner minutes.
+on:
+  pull_request:
+    paths: &paths
+      - .github/workflows/node.yml
+      - .github/workflows/eslint-plugin.yml
+      - .devflow.yaml
+      - eslint/**
+      - package.json
+      - testdata/example-react/.nvmrc
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eslint-plugin-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  eslint-plugin:
+    uses: ./.github/workflows/node.yml
+    with:
+      check: eslint-plugin
+      scope: changed
+      node-version-file: testdata/example-react/.nvmrc
+      package-json-file: eslint/test/package.json
+      timeout-minutes: 10
