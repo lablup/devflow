@@ -251,7 +251,7 @@ linters:
             config: arch/layers.yaml
 ```
 
-The package `lint/layers` reads the files and judges an import (`Load`, `Map.Of`, `Map.Import`) for other checks.
+The package `lint/layers` reads the files and judges an import (`Load`, `Map.Of`, `Map.Import`) for other checks, and checks a whole module ("The whole module" below).
 
 ### Configuration file
 
@@ -297,6 +297,42 @@ violations:
 | `violations` | imports that the boxes refuse and that are not fixed yet. `from` and `to` are one package path under `root` each, without wildcards; `reason` is required; repeated entries are errors |
 
 When patterns of several boxes match a package, the most specific one wins: a box of `test_layer`, then an exact path, then the longer path before the first wildcard. Two boxes of the same rank are a failure. The root package needs no box if it only has `doc.go` files without declarations and imports. A package without a box is reported on itself, not on its importers. Generated files are not checked.
+
+### The whole module
+
+The analyzer sees one package at a time and skips generated files. `layers.CheckModule(moduleRoot, config)` reads every package under `root` and returns these problems, each as `file:line: message`, by file and line:
+
+| Problem | Position |
+|---|---|
+| an import that the boxes refuse, in any file, generated ones too | the import |
+| a package in no box or in two, one with generated files only included | the first file of the package |
+| a box without a package; `deprecated` boxes count like others | the box in its layer file |
+| a `planned` box with a package | the box in its layer file |
+| a violation whose import no file has, or that is allowed now | the entry in its layer file |
+
+- A box has a package only if the package is in the box by the rule of the most specific pattern above.
+- The imports are read from the source, without the go command, so files that build tags or the operating system leave out are checked too. Symbolic links to the module root or to `root` are followed, links below `root` are not.
+- Not read: `testdata`, `vendor`, directories and files whose name begins with `.` or `_`, directories with their own `go.mod`, directories that an `ignore` directive of `go.mod` names (`./x` from the module root, `x` at any depth), and files whose only build constraint is `ignore`.
+- A violation stays while its import is there and one of its two packages is not in exactly one box.
+- The root package needs no box if its files that are not generated are `doc.go` files without declarations and imports. If all its files are generated, they have to be such files.
+
+A file that cannot be read is an error, not a problem. Call it from a test of the repository:
+
+```go
+func TestLayers(t *testing.T) {
+	root, err := layers.ModuleRoot(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	problems, err := layers.CheckModule(root, "arch/layers.yaml") // layerimport.config
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range problems {
+		t.Error(p)
+	}
+}
+```
 
 ### Version and cache
 
