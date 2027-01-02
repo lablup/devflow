@@ -1,0 +1,9 @@
+layer: core
+boxes:
+  - {id: logic, packages: ["logic/**"]}
+  - {id: store, packages: ["store/**"], imports: [logic, shared], test_imports: [store], isolated: true, state: deprecated}
+  - {id: shared, packages: [store/shared]}
+  - {id: plugin, packages: ["plugin/**"], isolated: true}
+  - {id: port, packages: [port]}
+  - {id: left, packages: ["twin/**"]}
+  - {id: right, packages: ["twin/**"]}

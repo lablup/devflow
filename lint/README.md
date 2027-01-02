@@ -1,6 +1,6 @@
 # Lint
 
-`lint/devflow` is the golangci-lint module plugin `devflow`, and its analyzers are in `lint/rules`: `globalstate`, `deferrelease`, `resultcount`, `blankimport`, `concretetype`, `packagevar`, `goroutine`, `anyuse`, `siblingimport`. Every analyzer runs unless `disable` lists it. golangci-lint is not a dependency: the lint command of a repository registers the plugin.
+`lint/devflow` is the golangci-lint module plugin `devflow`, and its analyzers are in `lint/rules`: `globalstate`, `deferrelease`, `resultcount`, `blankimport`, `concretetype`, `packagevar`, `goroutine`, `anyuse`, `siblingimport`, `layerimport`. Every analyzer runs unless `disable` lists it. golangci-lint is not a dependency: the lint command of a repository registers the plugin.
 
 ```go
 package main
@@ -74,8 +74,9 @@ linters:
 | `goroutine.allow` | directories that may start goroutines ("`goroutine`" below) |
 | `anyuse.check`, `anyuse.allow` | checked directories and those that may use `any` ("`anyuse`" below) |
 | `siblingimport` | directories of features that must not import each other ("`siblingimport`" below) |
+| `layerimport.config` | configuration file of the layer files ("`layerimport`" below) |
 
-Every analyzer skips generated files. `deferrelease`, `resultcount`, `blankimport`, `packagevar` and `siblingimport` check test files too; `concretetype`, `goroutine` and `anyuse` do not. All of them check main packages.
+Every analyzer skips generated files. `deferrelease`, `resultcount`, `blankimport`, `packagevar` and `siblingimport` check test files too, and so does `layerimport` unless `test_files` is `unchecked`; `concretetype`, `goroutine` and `anyuse` do not. All of them check main packages.
 
 ## Directory settings
 
@@ -234,6 +235,89 @@ Nothing is reported if `groups` is empty. A missing `dir`, a repeated one, and a
 - Of nested groups the innermost one applies to a package.
 
 A test-support package is a package below a feature directory whose last element is the feature name followed by one of `test_suffixes`: with the suffix `storetest`, `session/sessionstoretest` of the feature `session`. Only test files and other test-support packages may import it from another feature; its own feature imports it freely. A name that only ends in a suffix (`latest`) does not make one.
+
+## `layerimport`
+
+Puts the packages of a module into boxes and reports a package in no box or in two, and an import that the boxes refuse. The only setting is `layerimport.config`, the configuration file relative to the module root (a clean path, no `..`). Nothing is reported if it is empty.
+
+```yaml
+linters:
+  settings:
+    custom:
+      devflow:
+        type: module
+        settings:
+          layerimport:
+            config: arch/layers.yaml
+```
+
+The package `lint/layers` reads the files and judges an import (`Load`, `Map.Of`, `Map.Import`) for other checks.
+
+### Configuration file
+
+Unknown keys are errors.
+
+| Key | Content |
+|---|---|
+| `root` | checked directory, relative to the module root; default `.`. Packages outside it and imports that leave it are not checked |
+| `dir` | directory of the layer files, relative to the directory of the configuration file; default that directory |
+| `layers` | names of the layers from the top one to the bottom one. Required |
+| `servers` | names of the servers. If set, the `server` and `servers` values of the layer files must be among them |
+| `test_layer` | layer of the helpers of tests, one of `layers`. Its boxes come before every other box, have no import limit and may be imported by every test file |
+| `test_files` | `checked` (default) or `unchecked`: the imports of test files are not judged |
+
+### Layer files
+
+Every `*.yaml` of `dir` except the configuration file is a layer file. Unknown keys are errors. A file has a `layer` with boxes, or a `server` without boxes (the description of a server, which this check does not use).
+
+```yaml
+title: {en: Entry layer}
+layer: entry
+boxes:
+  - id: web
+    label: {en: HTTP handlers}
+    packages: ["web/**"]
+    imports: [logic]
+    test_imports: [store]
+    isolated: true
+violations:
+  - {from: web/legacy, to: store/user, reason: goes away with the legacy page}
+```
+
+| Key | Content |
+|---|---|
+| `title`, `label` | optional texts by language |
+| `layer`, `server` | one of the two |
+| `boxes[].id` | name of the box, unique over all files |
+| `boxes[].packages` | package paths under `root`: `*` stands for a part of one element, `**` for any number of elements, `.` is the root itself |
+| `boxes[].imports` | boxes the packages may import; `"*"` is every other box. A package may always import its own box unless it is isolated |
+| `boxes[].test_imports` | boxes the test files may import besides `imports`; `"*"` is every other box |
+| `boxes[].isolated` | refuses imports between different packages of the box, parents and children included. Test files may import them if `test_imports` has the id of the box; `imports` must not have it |
+| `boxes[].servers`, `state`, `calls` | servers that use the box; `planned` or `deprecated`; boxes called through a port. A call allows no import |
+| `violations` | imports that the boxes refuse and that are not fixed yet. `from` and `to` are one package path under `root` each, without wildcards; `reason` is required; repeated entries are errors |
+
+When patterns of several boxes match a package, the most specific one wins: a box of `test_layer`, then an exact path, then the longer path before the first wildcard. Two boxes of the same rank are a failure. The root package needs no box if it only has `doc.go` files without declarations and imports. A package without a box is reported on itself, not on its importers. Generated files are not checked.
+
+### Version and cache
+
+golangci-lint keys its result cache on the version of the lint command when there is one, and does not see the layer files. `layers.Version` appends the hash of the executable and the hash of the configuration and layer files, so a change of either gives new results. It finds the module from the working directory.
+
+```go
+func main() {
+	register.Plugin(devflow.Name, devflow.New)
+	version, err := layers.Version("v2.15.0", "arch/layers.yaml") // the golangci-lint version and layerimport.config
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(3)
+	}
+	if err := commands.Execute(commands.BuildInfo{Version: version}); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(3)
+	}
+}
+```
+
+The hash of the executable should not change from commit to commit or between checkouts, or the cache is not reused. Build with `go build -trimpath -buildvcs=false` (or `go run -trimpath -buildvcs=false`). `go build` without `-buildvcs=false` records the commit, and without `-trimpath` the directory. `go tool` records no commit but keeps the directory even with `-trimpath` in `GOFLAGS`, so its hash differs between checkouts.
 
 ## Adding a rule
 
