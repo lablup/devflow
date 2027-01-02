@@ -1,6 +1,7 @@
 package devflow_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,6 +23,14 @@ func entry(fn string) map[string]any {
 	return map[string]any{"func": fn, "message": "use another"}
 }
 
+func dirs(names ...string) []any {
+	list := make([]any, len(names))
+	for i, n := range names {
+		list[i] = n
+	}
+	return list
+}
+
 func TestNew(t *testing.T) {
 	for name, settings := range map[string]any{
 		"no settings": nil,
@@ -33,6 +42,11 @@ func TestNew(t *testing.T) {
 			entry("(*example.com/pkg.Type).Method"),
 			entry("(example.com/pkg.Type).Method"),
 		),
+		"directories": map[string]any{
+			"packagevar": map[string]any{"embed": dirs("migrations", ".")},
+			"goroutine":  map[string]any{"allow": dirs("internal/run/...", "./...")},
+			"anyuse":     map[string]any{"check": dirs("internal/...", "cmd/..."), "allow": dirs("internal/api")},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			plugin, err := devflow.New(settings)
@@ -43,8 +57,12 @@ func TestNew(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(analyzers) != 1 || analyzers[0].Name != "globalstate" {
-				t.Errorf("analyzers = %v", analyzers)
+			var names []string
+			for _, a := range analyzers {
+				names = append(names, a.Name)
+			}
+			if want := []string{"globalstate", "packagevar", "goroutine", "anyuse"}; !slices.Equal(names, want) {
+				t.Errorf("analyzers = %v, want %v", names, want)
 			}
 			if mode := plugin.GetLoadMode(); mode != register.LoadModeTypesInfo {
 				t.Errorf("load mode = %q", mode)
@@ -70,6 +88,12 @@ func TestNewErrors(t *testing.T) {
 		"type parameters":      {forbid(entry("(*example.com/pkg.Type[T]).Method")), "is not pkg.Func"},
 		"duplicate":            {forbid(entry("time.Sleep"), entry("time.Sleep")), "listed twice"},
 		"second entry invalid": {forbid(entry("time.Sleep"), entry("x")), "forbid[1]"},
+		"unknown rule key":     {map[string]any{"goroutine": map[string]any{"check": dirs("a")}}, `unknown field "check"`},
+		"absolute directory":   {map[string]any{"packagevar": map[string]any{"embed": dirs("/a")}}, "packagevar.embed[0]"},
+		"parent directory":     {map[string]any{"goroutine": map[string]any{"allow": dirs("a", "../b")}}, "goroutine.allow[1]"},
+		"pattern":              {map[string]any{"anyuse": map[string]any{"check": dirs("internal/*")}}, "anyuse.check[0]"},
+		"duplicate directory":  {map[string]any{"anyuse": map[string]any{"allow": dirs("a", "a")}}, "listed twice"},
+		"unclean directory":    {map[string]any{"anyuse": map[string]any{"allow": dirs("a/")}}, "anyuse.allow[0]"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

@@ -36,12 +36,28 @@ linters:
       devflow:
         type: module
         settings:
+          goroutine:
+            allow: [internal/run]
+          anyuse:
+            check: [internal/..., cmd/...]
+            allow: [internal/api]
           forbid:
             - func: time.Sleep
               message: wait on a channel
             - func: (*example.com/app/db.Pool).Reset
               message: open a pool of its own
 ```
+
+Every analyzer runs on every package unless its settings say otherwise. Generated files are skipped.
+
+## Directory settings
+
+`packagevar.embed`, `goroutine.allow`, `anyuse.check` and `anyuse.allow` are lists of directories:
+
+- relative to the module root, with `/` as the separator; `.` is the root
+- a directory matches only itself; with `/...` at the end it matches itself and everything below it (`./...` is every directory)
+- an external test package (`_test`) has the directory of the package it tests
+- absolute paths, `..`, `*`, unclean paths and repeated entries are errors
 
 ## `globalstate`
 
@@ -74,6 +90,32 @@ Only type information is used, and neither aliases nor called functions are foll
 | `message` | yes | what to do instead |
 
 Name a method by the type that declares it; calls through embedding are found too. A method written without parentheses (`example.com/pkg.Type.Method`) cannot be told apart from a package path: it is accepted and matches nothing. For a function already in the list above, `message` replaces the built-in one. Unknown keys, invalid forms, missing values and a repeated `func` are errors.
+
+## `packagevar`
+
+Reports every package variable, in test files too, except:
+
+- a variable named `Err...` whose value is a call written `errors.New(...)` or `fmt.Errorf(...)`; every name of the line must qualify
+- a `//go:embed` variable in a directory of `embed`. Without `embed`, embed variables are reported too
+
+The error constructors are matched by the written form, not by type, so an import of `errors` or `fmt` under another name is reported, and another package imported as `errors` or `fmt` is not. Assignments to an allowed variable are not reported (`globalstate` reports them in tests).
+
+## `goroutine`
+
+Reports, in files other than test files and in packages outside `allow`:
+
+- `go` statements
+- calls written `x.Go(f)` or `x.TryGo(f)` with one argument of a function type, such as those of `sync.WaitGroup` and `errgroup.Group`
+
+The second form does not tell what the callee does: one that starts no goroutine is reported too. Missed: `Go` methods with more arguments, `time.AfterFunc`, `context.AfterFunc`, and any other function that starts a goroutine itself.
+
+## `anyuse`
+
+Reports `any` and `interface{}` (an interface with no method and no type set) in files other than test files. `check` lists the checked directories, every package if empty. `allow` lists the packages that may use `any`, such as those at the boundary of an API that takes or returns it.
+
+Not reported: a generic constraint that is `any` or `interface{}` itself, the parameter of a method `Scan(any) error`, and a name `any` that the code declares.
+
+Only what is written is checked, so these are missed: an alias of `any` declared in an unchecked or allowed package, and values whose type is `any` without the word, such as an element of a `map[string]any` of another package or an argument of a `...any` parameter.
 
 ## Adding a rule
 

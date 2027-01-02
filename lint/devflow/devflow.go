@@ -5,6 +5,7 @@
 package devflow
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 
@@ -18,7 +19,23 @@ import (
 const Name = "devflow"
 
 type settings struct {
-	Forbid []rules.Forbidden `json:"forbid"`
+	Forbid     []rules.Forbidden  `json:"forbid"`
+	PackageVar packageVarSettings `json:"packagevar"`
+	Goroutine  goroutineSettings  `json:"goroutine"`
+	AnyUse     anyUseSettings     `json:"anyuse"`
+}
+
+type packageVarSettings struct {
+	Embed []string `json:"embed"`
+}
+
+type goroutineSettings struct {
+	Allow []string `json:"allow"`
+}
+
+type anyUseSettings struct {
+	Check []string `json:"check"`
+	Allow []string `json:"allow"`
 }
 
 type plugin struct {
@@ -31,13 +48,23 @@ func New(raw any) (register.LinterPlugin, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", Name, err)
 	}
-	if err := validate(s.Forbid); err != nil {
+	if err := s.validate(); err != nil {
 		return nil, fmt.Errorf("%s: %w", Name, err)
 	}
 	return plugin{settings: s}, nil
 }
 
-func validate(forbid []rules.Forbidden) error {
+func (s settings) validate() error {
+	return errors.Join(
+		validateForbid(s.Forbid),
+		validateDirs("packagevar.embed", s.PackageVar.Embed),
+		validateDirs("goroutine.allow", s.Goroutine.Allow),
+		validateDirs("anyuse.check", s.AnyUse.Check),
+		validateDirs("anyuse.allow", s.AnyUse.Allow),
+	)
+}
+
+func validateForbid(forbid []rules.Forbidden) error {
 	const (
 		element    = `[A-Za-z0-9_.~+\-]+`
 		identifier = `[\pL_][\pL\pN_]*`
@@ -62,7 +89,12 @@ func validate(forbid []rules.Forbidden) error {
 }
 
 func (p plugin) BuildAnalyzers() ([]*analysis.Analyzer, error) {
-	return []*analysis.Analyzer{rules.GlobalState(p.settings.Forbid)}, nil
+	return []*analysis.Analyzer{
+		rules.GlobalState(p.settings.Forbid),
+		rules.PackageVar(p.settings.PackageVar.Embed),
+		rules.Goroutine(p.settings.Goroutine.Allow),
+		rules.AnyUse(p.settings.AnyUse.Check, p.settings.AnyUse.Allow),
+	}, nil
 }
 
 func (plugin) GetLoadMode() string {
