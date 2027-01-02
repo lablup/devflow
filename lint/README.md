@@ -1,6 +1,6 @@
 # Lint
 
-`lint/devflow` is the golangci-lint module plugin `devflow`, and its analyzers are in `lint/rules`: `globalstate`, `deferrelease`, `resultcount`, `blankimport`, `concretetype`, `packagevar`, `goroutine`, `anyuse`. Every analyzer runs unless `disable` lists it. golangci-lint is not a dependency: the lint command of a repository registers the plugin.
+`lint/devflow` is the golangci-lint module plugin `devflow`, and its analyzers are in `lint/rules`: `globalstate`, `deferrelease`, `resultcount`, `blankimport`, `concretetype`, `packagevar`, `goroutine`, `anyuse`, `siblingimport`. Every analyzer runs unless `disable` lists it. golangci-lint is not a dependency: the lint command of a repository registers the plugin.
 
 ```go
 package main
@@ -55,6 +55,11 @@ linters:
             remaining:
               - package: internal/api/user
                 uses: ["Handler: internal/store/user.Store"]
+          siblingimport:
+            groups:
+              - dir: internal/domain
+                shared: [entity, errcode]
+            test_suffixes: [test, storetest]
           disable:
             - resultcount
 ```
@@ -68,8 +73,9 @@ linters:
 | `packagevar.embed` | directories whose `//go:embed` variables are allowed ("`packagevar`" below) |
 | `goroutine.allow` | directories that may start goroutines ("`goroutine`" below) |
 | `anyuse.check`, `anyuse.allow` | checked directories and those that may use `any` ("`anyuse`" below) |
+| `siblingimport` | directories of features that must not import each other ("`siblingimport`" below) |
 
-Every analyzer skips generated files. `deferrelease`, `resultcount`, `blankimport` and `packagevar` check test files too; `concretetype`, `goroutine` and `anyuse` do not. All of them check main packages.
+Every analyzer skips generated files. `deferrelease`, `resultcount`, `blankimport`, `packagevar` and `siblingimport` check test files too; `concretetype`, `goroutine` and `anyuse` do not. All of them check main packages.
 
 ## Directory settings
 
@@ -209,6 +215,25 @@ Reports a function, function literal, function type or interface method with thr
 ## `blankimport`
 
 Reports `import _ "pkg"` unless `blankimport.allow` lists the import path exactly; subpackages of a listed path are not allowed by it. Without `allow` every blank import is reported. Empty and repeated values are errors.
+
+## `siblingimport`
+
+Reports, at the import line, an import of a package of another feature of the same group. A group is a directory; each directory directly below it is one feature, and the packages below that directory belong to the feature. Test files are checked; generated files are not.
+
+| Key | Content |
+|---|---|
+| `groups[].dir` | the directory of a group, relative to the module root, without `/...`. Required |
+| `groups[].shared` | names of directories directly below `dir` that every feature may import |
+| `test_suffixes` | suffixes of the names of test-support packages |
+
+Nothing is reported if `groups` is empty. A missing `dir`, a repeated one, and a `shared` or `test_suffixes` value that is empty, repeated or has a `/` are errors.
+
+- The package of `dir` itself belongs to no feature: it must not import the features, and every package may import it.
+- Packages of the `shared` directories are not checked.
+- Imports of packages of other groups, of no group and of other modules are not reported.
+- Of nested groups the innermost one applies to a package.
+
+A test-support package is a package below a feature directory whose last element is the feature name followed by one of `test_suffixes`: with the suffix `storetest`, `session/sessionstoretest` of the feature `session`. Only test files and other test-support packages may import it from another feature; its own feature imports it freely. A name that only ends in a suffix (`latest`) does not make one.
 
 ## Adding a rule
 
