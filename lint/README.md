@@ -1,6 +1,6 @@
 # Lint
 
-`lint/devflow` is the golangci-lint module plugin `devflow`, and its analyzers are in `lint/rules`: `globalstate`, `deferrelease`, `resultcount`, `blankimport`, `packagevar`, `goroutine`, `anyuse`. Every analyzer runs unless `disable` lists it. golangci-lint is not a dependency: the lint command of a repository registers the plugin.
+`lint/devflow` is the golangci-lint module plugin `devflow`, and its analyzers are in `lint/rules`: `globalstate`, `deferrelease`, `resultcount`, `blankimport`, `concretetype`, `packagevar`, `goroutine`, `anyuse`. Every analyzer runs unless `disable` lists it. golangci-lint is not a dependency: the lint command of a repository registers the plugin.
 
 ```go
 package main
@@ -49,6 +49,12 @@ linters:
           blankimport:
             allow:
               - example.com/driver
+          concretetype:
+            types: [internal/store/..., internal/clients/...]
+            assembly: [internal/server/app]
+            remaining:
+              - package: internal/api/user
+                uses: ["Handler: internal/store/user.Store"]
           disable:
             - resultcount
 ```
@@ -58,15 +64,16 @@ linters:
 | `disable` | names of the analyzers that do not run. Unknown and repeated names are errors |
 | `forbid` | functions that tests must not call ("`forbid`" below) |
 | `blankimport.allow` | import paths that may be imported with `_` ("`blankimport`" below) |
+| `concretetype` | implementation packages and the violations left ("`concretetype`" below) |
 | `packagevar.embed` | directories whose `//go:embed` variables are allowed ("`packagevar`" below) |
 | `goroutine.allow` | directories that may start goroutines ("`goroutine`" below) |
 | `anyuse.check`, `anyuse.allow` | checked directories and those that may use `any` ("`anyuse`" below) |
 
-Every analyzer skips generated files. `deferrelease`, `resultcount`, `blankimport` and `packagevar` check test files too; `goroutine` and `anyuse` do not. All of them check main packages.
+Every analyzer skips generated files. `deferrelease`, `resultcount`, `blankimport` and `packagevar` check test files too; `concretetype`, `goroutine` and `anyuse` do not. All of them check main packages.
 
 ## Directory settings
 
-`packagevar.embed`, `goroutine.allow`, `anyuse.check` and `anyuse.allow` are lists of directories:
+`packagevar.embed`, `goroutine.allow`, `anyuse.check`, `anyuse.allow`, `concretetype.types` and `concretetype.assembly` are lists of directories:
 
 - relative to the module root, with `/` as the separator; `.` is the root
 - a directory matches only itself; with `/...` at the end it matches itself and everything below it (`./...` is every directory)
@@ -104,6 +111,42 @@ Only type information is used, and neither aliases nor called functions are foll
 | `message` | yes | what to do instead |
 
 Name a method by the type that declares it; calls through embedding are found too. A method written without parentheses (`example.com/pkg.Type.Method`) cannot be told apart from a package path: it is accepted and matches nothing. For a function already in the list above, `message` replaces the built-in one. Unknown keys, invalid forms, missing values and a repeated `func` are errors.
+
+## `concretetype`
+
+Reports a struct field, parameter or result that uses an implementation type of another package, so that the using package defines the interface it needs.
+
+An implementation type is a struct with an exported method (including pointer receivers and methods of embedded fields), defined in a package of `types`. Interfaces, structs without exported methods and types that are not structs are not. Aliases are resolved, and a generic type counts as its declaration.
+
+Checked are the type expressions of the fields (embedded ones too) of every struct type, and of the parameters and results of every function type: functions, methods, function literals, function types and interface methods. This includes names inside pointers, slices, maps, channels and type arguments.
+
+Not checked: receivers, the package that defines the type, the `assembly` packages, test files and generated files.
+
+| Key | Content |
+|---|---|
+| `types` | packages that define implementation types. Nothing is reported if empty |
+| `assembly` | packages that construct and connect the implementations |
+| `remaining` | violations that are not fixed yet: `package` is one directory, `uses` are `<declaration>: <directory>.<type>` |
+
+Directories are written as in "Directory settings" above; `package` and the directory of a use are one directory, without `/...`. Invalid directories or forms, missing values, and a repeated `package` or use are errors. `remaining` is a list because golangci-lint lowercases map keys of settings and splits them at `.`.
+
+The declaration is the enclosing top level one: the type, function or variable name (the first of several), or `<receiver type>.<method>`. Copy it with the type from the report into `remaining`; one entry covers every such position in the declaration.
+
+The entries of a package without a violation are reported together, with the lines to delete, at the package clause of its first product file. Entries for an `assembly` package, or for types the package defines itself, are reported this way. Entries of a package that is not checked (removed, renamed, excluded from the run, or with test files only) are never reported. Neither are those of a package with a product Go file that build constraints leave out of the run, as its uses are not seen; new violations in the other files are still reported.
+
+golangci-lint keeps one report per line by default (`issues.uniq-by-line`), so of several violations on a line, such as `func New(a *store.A, b *store.B)`, only one shows. Set it to false to see all of them:
+
+```yaml
+issues:
+  uniq-by-line: false
+```
+
+Missed:
+
+- types of local variables, package variables and constants, composite literals, type assertions and conversions
+- type parameter constraints
+- a type behind another name: `type P = *store.Store`, `type List []*store.Store`, `type Local store.Store`, or a struct of an unlisted package that embeds an implementation
+- inferred types that are not written
 
 ## `packagevar`
 
