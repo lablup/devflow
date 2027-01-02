@@ -6,8 +6,8 @@ const ASSET_EXTENSION = /\.(css|scss|json|svg|png|jpe?g|gif|webp|md|mdx)$/;
 
 const toPosix = (path) => path.split(sep).join("/");
 const stripExtension = (path) => path.replace(SCRIPT_EXTENSION, "");
-// The form in which `violations` and the checked paths are compared: a folder
-// specifier and its index file name the same file.
+// The form in which the `to` of `violations` and imported paths are compared: a
+// folder specifier and its index file look alike.
 const fileKey = (path) => stripExtension(path).replace(/\/index$/, "");
 const stringList = { type: "array", items: { type: "string" } };
 // One file: no trailing slash and no glob.
@@ -171,10 +171,11 @@ export const folderDirection = {
 
     const fromLayer = layerOf(from);
     const entry = packageEntry && stripExtension(packageEntry);
-    const fromKey = fileKey(from);
+    // The linted file has its real name, so `from` does not fold `/index`.
+    const fromBare = stripExtension(from);
     const known = new Set(
       violations
-        .filter((violation) => fileKey(violation.from) === fromKey)
+        .filter((violation) => stripExtension(violation.from) === fromBare)
         .map((violation) => fileKey(violation.to)),
     );
 
