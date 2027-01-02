@@ -104,7 +104,10 @@ func TestMissingRule(t *testing.T) {
 		"layer-imports and embed-imports": {old: "    - depguard\n", want: []string{"layer-imports", "embed-imports"}},
 		"embed-imports":                   {old: "- pkg: embed\n", replacement: "- pkg: os\n", want: []string{"embed-imports"}},
 		"concretetype":                    {old: "types: [internal/store/...]", replacement: "types: []", want: []string{"concretetype"}},
-		"siblingimport":                   {old: "groups: [internal/clients]", replacement: "groups: []", want: []string{"siblingimport"}},
+		"siblingimport": {
+			old:         "groups:\n              - dir: internal/domain # each directory below it is one feature\n                shared: [entity, errcode] # subdirectories anyone may import; optional\n",
+			replacement: "groups: []\n", want: []string{"siblingimport"},
+		},
 	}
 	for _, linter := range standardLinters {
 		cases[linter] = change{old: enable, replacement: strings.Replace(disable, "%", linter, 1), want: []string{linter}}

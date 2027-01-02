@@ -98,7 +98,10 @@ linters:
           concretetype:
             types: [internal/store/...]
           siblingimport:
-            groups: [internal/clients]
+            groups:
+              - dir: internal/domain # each directory below it is one feature
+                shared: [entity, errcode] # subdirectories anyone may import; optional
+            test_suffixes: [test, storetest] # <feature><suffix> is a test package; optional
   exclusions:
     rules:
       # Only the boundary may compare errors.
