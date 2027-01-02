@@ -1,11 +1,14 @@
 package devflow_test
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/golangci/plugin-module-register/register"
+	"golang.org/x/tools/go/analysis"
+	"golang.org/x/tools/go/analysis/analysistest"
 
 	"github.com/lablup/devflow/lint/devflow"
 )
@@ -29,6 +32,59 @@ func dirs(names ...string) []any {
 		list[i] = n
 	}
 	return list
+}
+
+var all = []string{"globalstate", "deferrelease", "resultcount", "blankimport", "packagevar", "goroutine", "anyuse"}
+
+func names(analyzers []*analysis.Analyzer) []string {
+	out := []string{}
+	for _, a := range analyzers {
+		out = append(out, a.Name)
+	}
+	return out
+}
+
+func TestDisable(t *testing.T) {
+	for name, tt := range map[string]struct {
+		disable []any
+		want    []string
+	}{
+		"none": {[]any{}, all},
+		"two":  {[]any{"globalstate", "resultcount", "goroutine"}, []string{"deferrelease", "blankimport", "packagevar", "anyuse"}},
+		"all":  {[]any{"globalstate", "deferrelease", "resultcount", "blankimport", "packagevar", "goroutine", "anyuse"}, []string{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			plugin, err := devflow.New(map[string]any{"disable": tt.disable})
+			if err != nil {
+				t.Fatal(err)
+			}
+			analyzers, err := plugin.BuildAnalyzers()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := names(analyzers); !slices.Equal(got, tt.want) {
+				t.Errorf("analyzers = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// The allow setting reaches the analyzer.
+func TestBlankImportAllow(t *testing.T) {
+	plugin, err := devflow.New(map[string]any{"blankimport": map[string]any{"allow": []any{"blankimport/driver"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	analyzers, err := plugin.BuildAnalyzers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(analyzers, func(a *analysis.Analyzer) bool { return a.Name == "blankimport" })
+	testdata, err := filepath.Abs("../rules/testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	analysistest.Run(t, testdata, analyzers[i], "blankimport")
 }
 
 func TestNew(t *testing.T) {
@@ -57,12 +113,8 @@ func TestNew(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var names []string
-			for _, a := range analyzers {
-				names = append(names, a.Name)
-			}
-			if want := []string{"globalstate", "packagevar", "goroutine", "anyuse"}; !slices.Equal(names, want) {
-				t.Errorf("analyzers = %v, want %v", names, want)
+			if got := names(analyzers); !slices.Equal(got, all) {
+				t.Errorf("analyzers = %v, want %v", got, all)
 			}
 			if mode := plugin.GetLoadMode(); mode != register.LoadModeTypesInfo {
 				t.Errorf("load mode = %q", mode)
@@ -94,6 +146,18 @@ func TestNewErrors(t *testing.T) {
 		"pattern":              {map[string]any{"anyuse": map[string]any{"check": dirs("internal/*")}}, "anyuse.check[0]"},
 		"duplicate directory":  {map[string]any{"anyuse": map[string]any{"allow": dirs("a", "a")}}, "listed twice"},
 		"unclean directory":    {map[string]any{"anyuse": map[string]any{"allow": dirs("a/")}}, "anyuse.allow[0]"},
+		"unknown blankimport key": {
+			map[string]any{"blankimport": map[string]any{"deny": []any{}}}, `unknown field "deny"`,
+		},
+		"empty allow": {
+			map[string]any{"blankimport": map[string]any{"allow": []any{""}}}, "blankimport.allow[0]: empty value",
+		},
+		"duplicate allow": {
+			map[string]any{"blankimport": map[string]any{"allow": []any{"a/b", "a/b"}}}, `blankimport.allow[1]: "a/b" is listed twice`,
+		},
+		"unknown analyzer":  {map[string]any{"disable": []any{"nope"}}, `disable[0]: unknown analyzer "nope"`},
+		"empty disable":     {map[string]any{"disable": []any{""}}, "disable[0]: empty value"},
+		"duplicate disable": {map[string]any{"disable": []any{"resultcount", "resultcount"}}, "listed twice"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

@@ -5,9 +5,9 @@
 package devflow
 
 import (
-	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 
 	"github.com/golangci/plugin-module-register/register"
 	"golang.org/x/tools/go/analysis"
@@ -19,10 +19,17 @@ import (
 const Name = "devflow"
 
 type settings struct {
-	Forbid     []rules.Forbidden  `json:"forbid"`
-	PackageVar packageVarSettings `json:"packagevar"`
-	Goroutine  goroutineSettings  `json:"goroutine"`
-	AnyUse     anyUseSettings     `json:"anyuse"`
+	Forbid      []rules.Forbidden   `json:"forbid"`
+	BlankImport blankImportSettings `json:"blankimport"`
+	PackageVar  packageVarSettings  `json:"packagevar"`
+	Goroutine   goroutineSettings   `json:"goroutine"`
+	AnyUse      anyUseSettings      `json:"anyuse"`
+	// Disable lists the names of the analyzers that do not run.
+	Disable []string `json:"disable"`
+}
+
+type blankImportSettings struct {
+	Allow []string `json:"allow"`
 }
 
 type packageVarSettings struct {
@@ -48,20 +55,68 @@ func New(raw any) (register.LinterPlugin, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", Name, err)
 	}
-	if err := s.validate(); err != nil {
+	if err := validate(s); err != nil {
 		return nil, fmt.Errorf("%s: %w", Name, err)
 	}
 	return plugin{settings: s}, nil
 }
 
-func (s settings) validate() error {
-	return errors.Join(
-		validateForbid(s.Forbid),
-		validateDirs("packagevar.embed", s.PackageVar.Embed),
-		validateDirs("goroutine.allow", s.Goroutine.Allow),
-		validateDirs("anyuse.check", s.AnyUse.Check),
-		validateDirs("anyuse.allow", s.AnyUse.Allow),
-	)
+// analyzers returns every analyzer, the disabled ones included.
+func analyzers(s settings) []*analysis.Analyzer {
+	return []*analysis.Analyzer{
+		rules.GlobalState(s.Forbid),
+		rules.DeferRelease(),
+		rules.ResultCount(),
+		rules.BlankImport(s.BlankImport.Allow),
+		rules.PackageVar(s.PackageVar.Embed),
+		rules.Goroutine(s.Goroutine.Allow),
+		rules.AnyUse(s.AnyUse.Check, s.AnyUse.Allow),
+	}
+}
+
+func validate(s settings) error {
+	if err := validateForbid(s.Forbid); err != nil {
+		return err
+	}
+	if err := validateList("blankimport.allow", s.BlankImport.Allow); err != nil {
+		return err
+	}
+	for _, d := range []struct {
+		key  string
+		dirs []string
+	}{
+		{"packagevar.embed", s.PackageVar.Embed},
+		{"goroutine.allow", s.Goroutine.Allow},
+		{"anyuse.check", s.AnyUse.Check},
+		{"anyuse.allow", s.AnyUse.Allow},
+	} {
+		if err := validateDirs(d.key, d.dirs); err != nil {
+			return err
+		}
+	}
+	if err := validateList("disable", s.Disable); err != nil {
+		return err
+	}
+	all := analyzers(s)
+	for i, name := range s.Disable {
+		if !slices.ContainsFunc(all, func(a *analysis.Analyzer) bool { return a.Name == name }) {
+			return fmt.Errorf("disable[%d]: unknown analyzer %q", i, name)
+		}
+	}
+	return nil
+}
+
+// validateList rejects empty and repeated values.
+func validateList(key string, values []string) error {
+	for i, v := range values {
+		switch {
+		case v == "":
+			return fmt.Errorf("%s[%d]: empty value", key, i)
+		case slices.Contains(values[:i], v):
+			return fmt.Errorf("%s[%d]: %q is listed twice", key, i, v)
+		}
+	}
+	return nil
 }
 
 func validateForbid(forbid []rules.Forbidden) error {
@@ -89,12 +144,9 @@ func validateForbid(forbid []rules.Forbidden) error {
 }
 
 func (p plugin) BuildAnalyzers() ([]*analysis.Analyzer, error) {
-	return []*analysis.Analyzer{
-		rules.GlobalState(p.settings.Forbid),
-		rules.PackageVar(p.settings.PackageVar.Embed),
-		rules.Goroutine(p.settings.Goroutine.Allow),
-		rules.AnyUse(p.settings.AnyUse.Check, p.settings.AnyUse.Allow),
-	}, nil
+	return slices.DeleteFunc(analyzers(p.settings), func(a *analysis.Analyzer) bool {
+		return slices.Contains(p.settings.Disable, a.Name)
+	}), nil
 }
 
 func (plugin) GetLoadMode() string {
