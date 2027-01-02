@@ -47,15 +47,15 @@ func CheckModule(moduleRoot, config string) ([]Problem, error) {
 	if err != nil {
 		return nil, err
 	}
-	module, err := modulePath(moduleRoot)
+	mod, err := readGoMod(moduleRoot)
 	if err != nil {
 		return nil, err
 	}
-	packages, err := readPackages(moduleRoot, m.Config.Root)
+	packages, err := readPackages(moduleRoot, m.Config.Root, mod.Ignore)
 	if err != nil {
 		return nil, err
 	}
-	c := check{m: m, module: module, boxes: map[string][]string{}, imports: map[[2]string]Verdict{}}
+	c := check{m: m, module: mod.Module.Mod.Path, boxes: map[string][]string{}, imports: map[[2]string]Verdict{}}
 	for _, p := range packages {
 		c.add(p)
 	}
@@ -67,17 +67,35 @@ func CheckModule(moduleRoot, config string) ([]Problem, error) {
 	return c.problems, nil
 }
 
-// modulePath returns the module path of go.mod.
-func modulePath(moduleRoot string) (string, error) {
+// readGoMod reads go.mod as the go command reads that of the main module.
+func readGoMod(moduleRoot string) (*modfile.File, error) {
 	raw, err := os.ReadFile(filepath.Join(moduleRoot, "go.mod"))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	module := modfile.ModulePath(raw)
-	if module == "" {
-		return "", errors.New("go.mod: no module path")
+	mod, err := modfile.Parse("go.mod", raw, nil)
+	if err != nil {
+		return nil, err
 	}
-	return module, nil
+	if mod.Module == nil || mod.Module.Mod.Path == "" {
+		return nil, errors.New("go.mod: no module path")
+	}
+	return mod, nil
+}
+
+// ignoredByGoMod reports whether an ignore directive names dir, a directory relative to the
+// module root, or a directory above it. A path that begins with "./" is relative to the module
+// root; any other one matches at any depth. Only whole elements match.
+func ignoredByGoMod(ignore []*modfile.Ignore, dir string) bool {
+	dir = "/" + dir + "/"
+	return slices.ContainsFunc(ignore, func(i *modfile.Ignore) bool {
+		p, fromRoot := strings.CutPrefix(i.Path, "./")
+		p = "/" + strings.Trim(p, "/") + "/"
+		if fromRoot {
+			return strings.HasPrefix(dir, p)
+		}
+		return strings.Contains(dir, p)
+	})
 }
 
 // goFile is a Go file of a package.
@@ -99,13 +117,28 @@ type pack struct {
 }
 
 // readPackages reads the packages at and below root, as the pattern "./..." of the go command
-// names them: without testdata, vendor, names that begin with "." or "_" and other modules.
-func readPackages(moduleRoot, root string) ([]pack, error) {
+// names them: without testdata, vendor, names that begin with "." or "_", the directories that
+// go.mod ignores and other modules. Symbolic links on the way to root are followed, those below
+// it are not.
+func readPackages(moduleRoot, root string, ignore []*modfile.Ignore) ([]pack, error) {
 	var out []pack
-	start := filepath.Join(moduleRoot, filepath.FromSlash(root))
-	err := filepath.WalkDir(start, func(name string, e fs.DirEntry, err error) error {
+	// WalkDir does not follow a link that it starts at.
+	start, err := filepath.EvalSymlinks(filepath.Join(moduleRoot, filepath.FromSlash(root)))
+	if err != nil {
+		return nil, err
+	}
+	err = filepath.WalkDir(start, func(name string, e fs.DirEntry, err error) error {
 		if err != nil || !e.IsDir() {
 			return err
+		}
+		rel, err := filepath.Rel(start, name)
+		if err != nil {
+			return err
+		}
+		p := pack{dir: path.Join(root, filepath.ToSlash(rel))}
+		// The go command never ignores the module root.
+		if p.dir != "." && ignoredByGoMod(ignore, p.dir) {
+			return filepath.SkipDir
 		}
 		if name != start {
 			if base := e.Name(); base == "testdata" || base == "vendor" || ignored(base) {
@@ -118,11 +151,6 @@ func readPackages(moduleRoot, root string) ([]pack, error) {
 				return err
 			}
 		}
-		rel, err := filepath.Rel(moduleRoot, name)
-		if err != nil {
-			return err
-		}
-		p := pack{dir: filepath.ToSlash(rel)}
 		// The root package is read whole for DocumentOnly.
 		mode := parser.ParseComments | parser.SkipObjectResolution
 		if p.dir != root {

@@ -2,6 +2,8 @@ package layers_test
 
 import (
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -171,12 +173,65 @@ func TestCheckModule(t *testing.T) {
 	}
 }
 
+func TestCheckModuleIgnoreDirective(t *testing.T) {
+	const bad = "package db\n\nimport \"example.com/app/web\"\n"
+	files := maps.Clone(app)
+	files["go.mod"] += "\ngo 1.27\n\nignore (\n\t./db/root\n\tdeep\n\ttwo/parts\n)\n"
+	for _, name := range []string{
+		"db/root/a.go", "db/root/sub/a.go", "deep/a.go", "db/x/deep/y/a.go", "db/two/parts/a.go",
+		// None of these is ignored.
+		"db/x/db/root/a.go", "db/deeper/a.go",
+	} {
+		files[name] = bad
+	}
+	files["top.yaml"] += "  - {id: nested, packages: [db/x/db/root, db/deeper], imports: [web]}\n"
+	problems, err := layers.CheckModule(module(t, files), "layers.yaml")
+	if err != nil || len(problems) != 0 {
+		t.Errorf("CheckModule() = %q, %v, want no problem", problems, err)
+	}
+}
+
+func TestCheckModuleFollowsLinksToTheStart(t *testing.T) {
+	link := func(t *testing.T, target, name string) {
+		t.Helper()
+		if err := os.Symlink(target, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := map[string]string{
+		"go.mod":      "module example.com/app\n",
+		"layers.yaml": "layers: [one]\nroot: internal\n",
+		"one.yaml":    "layer: one\nboxes:\n  - {id: a, packages: [a]}\n  - {id: b, packages: [b]}\n",
+		"src/a/a.go":  "package a\n\nimport \"example.com/app/internal/b\"\n",
+		"src/b/b.go":  "package b\n",
+		// A link below the start is not followed to it.
+		"other/c.go": "package c\n",
+	}
+	root := module(t, files)
+	link(t, "src", filepath.Join(root, "internal"))
+	link(t, filepath.Join(root, "other"), filepath.Join(root, "src", "c"))
+	linked := filepath.Join(t.TempDir(), "module")
+	link(t, root, linked)
+	for name, dir := range map[string]string{"linked root": root, "linked module root": linked} {
+		t.Run(name, func(t *testing.T) {
+			problems, err := layers.CheckModule(dir, "layers.yaml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(problems) != 1 || !strings.HasPrefix(problems[0].String(), "internal/a/a.go:3: internal/a (box a) imports internal/b") {
+				t.Errorf("problems = %q, want the import of internal/a", problems)
+			}
+		})
+	}
+}
+
 func TestCheckModuleErrors(t *testing.T) {
 	tests := map[string]struct {
 		file, content, want string
 	}{
 		"no go.mod":     {"go.mod", "", "go.mod"},
 		"no module":     {"go.mod", "go 1.27\n", "no module path"},
+		"bad go.mod":    {"go.mod", "module example.com/app\n\nrequire (\n", "go.mod"},
 		"bad Go file":   {"web/web.go", "package", "web/web.go"},
 		"bad layers":    {"low.yaml", "layer: bottom\ngone: 1\n", "field gone not found"},
 		"line as a key": {"low.yaml", "layer: bottom\nboxes:\n  - {id: db, line: 1}\n", "field line not found"},

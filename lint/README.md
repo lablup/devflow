@@ -311,8 +311,8 @@ The analyzer sees one package at a time and skips generated files. `layers.Check
 | a violation whose import no file has, or that is allowed now | the entry in its layer file |
 
 - A box has a package only if the package is in the box by the rule of the most specific pattern above.
-- The imports are read from the source, without the go command, so files that build tags or the operating system leave out are checked too.
-- Not read: `testdata`, `vendor`, directories and files whose name begins with `.` or `_`, directories with their own `go.mod`, and files whose only build constraint is `ignore`.
+- The imports are read from the source, without the go command, so files that build tags or the operating system leave out are checked too. Symbolic links to the module root or to `root` are followed, links below `root` are not.
+- Not read: `testdata`, `vendor`, directories and files whose name begins with `.` or `_`, directories with their own `go.mod`, directories that an `ignore` directive of `go.mod` names (`./x` from the module root, `x` at any depth), and files whose only build constraint is `ignore`.
 - A violation stays while its import is there and one of its two packages is not in exactly one box.
 - The root package needs no box if its files that are not generated are `doc.go` files without declarations and imports. If all its files are generated, they have to be such files.
 
