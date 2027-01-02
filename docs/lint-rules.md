@@ -1,15 +1,16 @@
 # Shared lint rules
 
-`devflow lint-config` compares the `.golangci.yml` (version 2) of a repository with the rules below. It reads the YAML only: it does not run golangci-lint, and golangci-lint is not a dependency.
+`devflow lint-config` compares the `.golangci.yml` (version 2) of a repository and the golangci-lint version it requires with the rules below. It reads the YAML and one `go.mod` only: it does not run golangci-lint, and golangci-lint is not a dependency.
 
 ```sh
-devflow lint-config [--config <file>]
+devflow lint-config [--config <file>] [--go-mod <file>]
 ```
 
 - `--config`: the configuration to compare, relative to the working directory. Default `.golangci.yml` at the repository root. A module in a subdirectory names its own file.
+- `--go-mod`: the file that requires golangci-lint, relative to the working directory. Default the nearest `go.mod` from the working directory up to the repository root. A repository that keeps golangci-lint in a module of its own, such as `tools/golangci-lint/go.mod`, names that file.
 - Exceptions are read from the working tree `.devflow.yaml` at the repository root ("Exceptions" below).
 - Each rule that is not followed is one line, `<rule>: <what differs and what it should be>`, followed by the applied exceptions, which are printed on a pass too. The order is that of the table.
-- Exit code 0 passes, 1 fails, 2 is a usage, configuration or input error.
+- Exit code 0 passes, 1 fails, 2 is a usage, configuration or input error, such as a `go.mod` that is not found, read or parsed.
 
 ## Rules
 
@@ -30,6 +31,7 @@ A linter is on if `linters.enable` lists it, or if `linters.default` includes it
 | `globalstate`, `deferrelease`, `resultcount`, `packagevar`, `blankimport`, `goroutine`, `anyuse` | the `devflow` plugin is on, and the name is not in its `settings.disable` | settings of each analyzer |
 | `concretetype` | the same, and `settings.concretetype.types` is not empty | the packages |
 | `siblingimport` | the same, and `settings.siblingimport.groups` is not empty | the groups |
+| `golangci-version` | the `go.mod` requires `github.com/golangci/golangci-lint/v2` at `v2.16.0`, also as `// indirect` | nothing |
 
 - The `forbid` entries are matched as `forbidigo` matches them: `pattern` against `uuid.New` and the like, `pkg` against the import path. An entry without `pkg` matches every package.
 - The `devflow` plugin ([`lint/README.md`](../lint/README.md)) is on if `linters.settings.custom.devflow` has `type: module` and the linter `devflow` is on. A module plugin belongs to the `standard` linters.
@@ -128,6 +130,7 @@ lint:
 
 - The key is a rule name of the table; an unknown name is an error (exit 2). The reason is a non-empty string.
 - An exception for a rule that the configuration follows fails, so that it is removed.
+- `golangci-version` covers both another version and a `go.mod` without golangci-lint.
 - A `.devflow.yaml` with `version` and `lint` alone is enough. Without the file there are no exceptions.
 
 ## Not compared
@@ -137,6 +140,7 @@ lint:
 - The content of `depguard` rules, except the `embed` entry, and the paths of any rule.
 - The settings of the `devflow` analyzers, except `disable`, `concretetype.types` and `siblingimport.groups`. `concretetype.remaining` is not compared.
 - Linters, custom plugins and settings that the repository adds. Unknown keys are ignored.
+- `replace` directives of the `go.mod`: the version of `require` counts.
 
 ## CI
 
@@ -146,6 +150,8 @@ Add `devflow` to the module, then run it from the module:
 go get -tool github.com/lablup/devflow/cmd/devflow@main
 go tool devflow lint-config
 ```
+
+If golangci-lint is required by another module, add `--go-mod <file>`.
 
 A module that already requires `github.com/lablup/devflow`, such as one that builds the lint plugin, can also run:
 

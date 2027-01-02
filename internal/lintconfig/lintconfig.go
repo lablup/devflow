@@ -1,5 +1,6 @@
-// Package lintconfig compares a golangci-lint configuration (version 2) with
-// the shared lint rules. It reads the YAML only and does not run golangci-lint.
+// Package lintconfig compares a golangci-lint configuration (version 2) and the
+// required golangci-lint version with the shared lint rules. It reads the YAML
+// and a go.mod only and does not run golangci-lint.
 package lintconfig
 
 import (
@@ -17,13 +18,13 @@ type Report struct {
 	Exceptions []string
 }
 
-// Compare compares the content of a .golangci.yml with the shared rules.
-// exceptions maps the name of a rule the repository does not follow to why.
-// An unknown name and a configuration that cannot be read are errors.
-func Compare(data []byte, exceptions map[string]string) (Report, error) {
+// Compare compares the content of a .golangci.yml and of a go.mod with the
+// shared rules. exceptions maps the name of a rule the repository does not
+// follow to why. An unknown name and a file that cannot be parsed are errors.
+func Compare(data []byte, goMod GoMod, exceptions map[string]string) (Report, error) {
 	var report Report
 	for _, name := range slices.Sorted(maps.Keys(exceptions)) {
-		if !slices.ContainsFunc(rules, func(r rule) bool { return r.name == name }) {
+		if name != versionRule && !slices.ContainsFunc(rules, func(r rule) bool { return r.name == name }) {
 			return report, fmt.Errorf("lint.exceptions: unknown rule %q", name)
 		}
 	}
@@ -31,17 +32,26 @@ func Compare(data []byte, exceptions map[string]string) (Report, error) {
 	if err != nil {
 		return report, err
 	}
-	for _, r := range rules {
-		problem := c.problem(r)
-		reason, excepted := exceptions[r.name]
-		switch {
-		case excepted && problem == "":
-			report.Failures = append(report.Failures, r.name+": the configuration follows this rule; remove it from lint.exceptions")
-		case excepted:
-			report.Exceptions = append(report.Exceptions, r.name+": "+strings.Join(strings.Fields(reason), " "))
-		case problem != "":
-			report.Failures = append(report.Failures, r.name+": "+problem)
-		}
+	version, err := versionProblem(goMod)
+	if err != nil {
+		return report, err
 	}
+	for _, r := range rules {
+		report.add(r.name, c.problem(r), exceptions)
+	}
+	report.add(versionRule, version, exceptions)
 	return report, nil
+}
+
+// add reports the rule, given how it is broken or "".
+func (r *Report) add(name, problem string, exceptions map[string]string) {
+	reason, excepted := exceptions[name]
+	switch {
+	case excepted && problem == "":
+		r.Failures = append(r.Failures, name+": the configuration follows this rule; remove it from lint.exceptions")
+	case excepted:
+		r.Exceptions = append(r.Exceptions, name+": "+strings.Join(strings.Fields(reason), " "))
+	case problem != "":
+		r.Failures = append(r.Failures, name+": "+problem)
+	}
 }
