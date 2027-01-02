@@ -1,0 +1,14 @@
+{
+  "name": "eslint-plugin-devflow",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./eslint/index.js"
+  },
+  "files": [
+    "eslint/*.js"
+  ],
+  "peerDependencies": {
+    "eslint": "^10.0.0"
+  }
+}

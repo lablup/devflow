@@ -10,6 +10,8 @@ The reusable workflow that Go repositories call is described in [`docs/go-workfl
 
 The reusable workflow that Node repositories call is described in [`docs/node-workflow.md`](docs/node-workflow.md).
 
+The ESLint plugin with the folder direction rule is described in [`eslint/README.md`](eslint/README.md).
+
 `devflow lint-config` compares the `.golangci.yml` of a repository with the shared lint rules: [`docs/lint-rules.md`](docs/lint-rules.md).
 
 ## Install

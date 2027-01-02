@@ -28,6 +28,7 @@ Check tooling shared by repositories. Usage and formats are in `README.md`.
 | `.githooks/pre-commit` | gofmt check of staged Go files. Enable: "Commit hook" in `README.md` |
 | `.github/workflows/node.yml` | reusable workflow that Node repositories call: `docs/node-workflow.md` |
 | `testdata/example-react/`, `.github/workflows/example-node.yml` | example package of `node.yml` and its run |
+| `eslint/`, `package.json` | ESLint plugin `devflow`, installed from git by the root `package.json`. Usage and rules: `eslint/README.md` |
 | `docs/` | usage documents |
 
 ## Rules
