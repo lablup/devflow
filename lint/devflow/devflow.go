@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/golangci/plugin-module-register/register"
 	"golang.org/x/tools/go/analysis"
@@ -21,6 +22,8 @@ const Name = "devflow"
 type settings struct {
 	Forbid      []rules.Forbidden   `json:"forbid"`
 	BlankImport blankImportSettings `json:"blankimport"`
+	// ConcreteType are the settings of concretetype.
+	ConcreteType rules.ConcreteTypeSettings `json:"concretetype"`
 	// Disable lists the names of the analyzers that do not run.
 	Disable []string `json:"disable"`
 }
@@ -52,6 +55,7 @@ func analyzers(s settings) []*analysis.Analyzer {
 		rules.DeferRelease(),
 		rules.ResultCount(),
 		rules.BlankImport(s.BlankImport.Allow),
+		rules.ConcreteType(s.ConcreteType),
 	}
 }
 
@@ -61,6 +65,9 @@ func validate(s settings) error {
 	}
 	if err := validateList("blankimport.allow", s.BlankImport.Allow); err != nil {
 		return err
+	}
+	if err := validateConcreteType(s.ConcreteType); err != nil {
+		return fmt.Errorf("concretetype: %w", err)
 	}
 	if err := validateList("disable", s.Disable); err != nil {
 		return err
@@ -109,6 +116,51 @@ func validateForbid(forbid []rules.Forbidden) error {
 		seen[f.Func] = true
 	}
 	return nil
+}
+
+func validateConcreteType(s rules.ConcreteTypeSettings) error {
+	if err := validateDirs("types", s.Types); err != nil {
+		return err
+	}
+	if err := validateDirs("assembly", s.Assembly); err != nil {
+		return err
+	}
+	const identifier = `[\pL_][\pL\pN_]*`
+	format := regexp.MustCompile(`^` + identifier + `(\.` + identifier + `)?: (\S+)\.` + identifier + `$`)
+	packages := make(map[string]bool, len(s.Remaining))
+	for i, r := range s.Remaining {
+		key := fmt.Sprintf("remaining[%d]", i)
+		if err := validateDir(key+".package", r.Package); err != nil {
+			return err
+		}
+		switch {
+		case packages[r.Package]:
+			return fmt.Errorf("%s: package %q is listed twice", key, r.Package)
+		case len(r.Uses) == 0:
+			return fmt.Errorf("%s: uses is required", key)
+		}
+		packages[r.Package] = true
+		uses := make(map[string]bool, len(r.Uses))
+		for j, use := range r.Uses {
+			match := format.FindStringSubmatch(use)
+			switch {
+			case match == nil || validateDir(key, match[2]) != nil:
+				return fmt.Errorf("%s.uses[%d]: %q is not <declaration>: <directory>.<type>", key, j, use)
+			case uses[use]:
+				return fmt.Errorf("%s.uses[%d]: %q is listed twice", key, j, use)
+			}
+			uses[use] = true
+		}
+	}
+	return nil
+}
+
+// validateDir checks one directory relative to the module root, without "/...".
+func validateDir(key, dir string) error {
+	if strings.HasSuffix(dir, "/...") {
+		return fmt.Errorf("%s: %q is not one directory", key, dir)
+	}
+	return validateDirs(key, []string{dir})
 }
 
 func (p plugin) BuildAnalyzers() ([]*analysis.Analyzer, error) {
