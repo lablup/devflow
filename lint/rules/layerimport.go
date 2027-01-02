@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 
@@ -64,10 +65,9 @@ func checkLayers(pass *analysis.Pass, m *layers.Map, files []*ast.File) {
 		if len(boxes) == 0 && own == "." && documentOnly(pass, files) {
 			return
 		}
-		pass.Reportf(files[0].Name.Pos(), "package %s is in %d boxes %v of the layer files in %s, want 1: list it in the packages of one box", dir, len(boxes), boxes, m.Dir)
+		pass.Reportf(files[0].Name.Pos(), "%s", m.Misplaced(dir, boxes))
 		return
 	}
-	box, _ := m.Box(boxes[0])
 	for _, file := range files {
 		test := isTestFile(pass, file)
 		for _, spec := range file.Imports {
@@ -79,32 +79,16 @@ func checkLayers(pass *analysis.Pass, m *layers.Map, files []*ast.File) {
 			if !inModule {
 				continue
 			}
-			target, under := m.Rel(targetDir)
-			if !under || m.Import(own, target, test) != layers.Refused {
-				continue
+			if message, refused := m.Refusal(dir, targetDir, test); refused {
+				pass.Reportf(spec.Pos(), "%s", message)
 			}
-			// A refused target is in one box.
-			where := ""
-			if test {
-				where = " in test files"
-			}
-			other := m.Of(target)[0]
-			if other == box.ID {
-				where += ", and its packages do not import each other"
-			}
-			pass.Reportf(spec.Pos(), "%s (box %s) imports %s (box %s): box %s may import %v%s (%s)",
-				dir, box.ID, targetDir, other, box.ID, m.Imports(box, test), where, box.File)
 		}
 	}
 }
 
-// documentOnly reports whether the package only documents itself: doc.go files without a
-// declaration or an import.
+// documentOnly reports whether the package only documents itself.
 func documentOnly(pass *analysis.Pass, files []*ast.File) bool {
-	for _, file := range files {
-		if filepath.Base(pass.Fset.File(file.FileStart).Name()) != "doc.go" || len(file.Decls) > 0 {
-			return false
-		}
-	}
-	return true
+	return !slices.ContainsFunc(files, func(file *ast.File) bool {
+		return !layers.DocumentOnly(pass.Fset.File(file.FileStart).Name(), file)
+	})
 }

@@ -76,6 +76,8 @@ type Box struct {
 	Layer string `yaml:"-"`
 	// File is the path of the layer file of the box, relative to the module root.
 	File string `yaml:"-"`
+	// Line is the line of the box in File.
+	Line int `yaml:"-"`
 }
 
 // Violation is an import that the boxes refuse and that is not fixed yet.
@@ -84,6 +86,8 @@ type Violation struct {
 	From   string `yaml:"from"`
 	To     string `yaml:"to"`
 	Reason string `yaml:"reason"`
+	// Line is the line of the entry in its layer file.
+	Line int `yaml:"-"`
 }
 
 // File is one layer file: the boxes of a layer, or the description of a server without boxes.
@@ -162,6 +166,9 @@ func Load(moduleRoot, config string) (*Map, error) {
 		if err := decode(s, &f); err != nil {
 			return nil, err
 		}
+		if err := setLines(s, &f); err != nil {
+			return nil, err
+		}
 		m.Files = append(m.Files, f)
 		m.Violations = append(m.Violations, f.Violations...)
 	}
@@ -235,6 +242,35 @@ func decode(s source, out any) error {
 	dec.KnownFields(true)
 	if err := dec.Decode(out); err != nil {
 		return fmt.Errorf("%s: %w", s.path, err)
+	}
+	return nil
+}
+
+// setLines records the lines of the boxes and violations of f, read from s. It reads the file a
+// second time: an UnmarshalYAML method would lose the check of unknown keys.
+func setLines(s source, f *File) error {
+	var nodes struct {
+		Boxes      []yaml.Node `yaml:"boxes"`
+		Violations []yaml.Node `yaml:"violations"`
+	}
+	if err := yaml.Unmarshal(s.raw, &nodes); err != nil {
+		return fmt.Errorf("%s: %w", s.path, err)
+	}
+	// An empty item is no box and no violation, but it is a node.
+	lines := func(items []yaml.Node) []int {
+		var out []int
+		for _, n := range items {
+			if n.ShortTag() != "!!null" {
+				out = append(out, n.Line)
+			}
+		}
+		return out
+	}
+	for i, line := range lines(nodes.Boxes) {
+		f.Boxes[i].Line = line
+	}
+	for i, line := range lines(nodes.Violations) {
+		f.Violations[i].Line = line
 	}
 	return nil
 }
