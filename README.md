@@ -2,7 +2,7 @@
 
 Shared checks for Go and Node repositories.
 
-The golangci-lint plugin that finds changes of global state in tests is described in [`lint/README.md`](lint/README.md).
+The golangci-lint plugin with the shared lint rules is described in [`lint/README.md`](lint/README.md).
 
 `devflow plan` splits the targets of a check into groups, `devflow run` runs one group, and `devflow gate` compares the results with the plan. Targets with a pass record saved by `devflow record` are left out of the next plan. With the scope of changed files ("Changed scope"), `devflow build` builds every package, except for a check of `scope: tests`.
 
