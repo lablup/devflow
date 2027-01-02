@@ -27,6 +27,8 @@ type settings struct {
 	PackageVar   packageVarSettings         `json:"packagevar"`
 	Goroutine    goroutineSettings          `json:"goroutine"`
 	AnyUse       anyUseSettings             `json:"anyuse"`
+	// SiblingImport are the settings of siblingimport.
+	SiblingImport rules.SiblingImportSettings `json:"siblingimport"`
 	// Disable lists the names of the analyzers that do not run.
 	Disable []string `json:"disable"`
 }
@@ -75,6 +77,7 @@ func analyzers(s settings) []*analysis.Analyzer {
 		rules.PackageVar(s.PackageVar.Embed),
 		rules.Goroutine(s.Goroutine.Allow),
 		rules.AnyUse(s.AnyUse.Check, s.AnyUse.Allow),
+		rules.SiblingImport(s.SiblingImport),
 	}
 }
 
@@ -87,6 +90,9 @@ func validate(s settings) error {
 	}
 	if err := validateConcreteType(s.ConcreteType); err != nil {
 		return fmt.Errorf("concretetype: %w", err)
+	}
+	if err := validateSiblingImport(s.SiblingImport); err != nil {
+		return fmt.Errorf("siblingimport.%w", err)
 	}
 	for _, d := range []struct {
 		key  string
@@ -185,6 +191,34 @@ func validateConcreteType(s rules.ConcreteTypeSettings) error {
 		}
 	}
 	return nil
+}
+
+func validateSiblingImport(s rules.SiblingImportSettings) error {
+	dirs := make(map[string]bool, len(s.Groups))
+	for i, g := range s.Groups {
+		key := fmt.Sprintf("groups[%d]", i)
+		if err := validateDir(key+".dir", g.Dir); err != nil {
+			return err
+		}
+		if dirs[g.Dir] {
+			return fmt.Errorf("%s: dir %q is listed twice", key, g.Dir)
+		}
+		dirs[g.Dir] = true
+		if err := validateNames(key+".shared", g.Shared); err != nil {
+			return err
+		}
+	}
+	return validateNames("test_suffixes", s.TestSuffixes)
+}
+
+// validateNames rejects empty and repeated values and values with "/".
+func validateNames(key string, names []string) error {
+	for i, name := range names {
+		if strings.Contains(name, "/") {
+			return fmt.Errorf("%s[%d]: %q is not a name without \"/\"", key, i, name)
+		}
+	}
+	return validateList(key, names)
 }
 
 // validateDir checks one directory relative to the module root, without "/...".
