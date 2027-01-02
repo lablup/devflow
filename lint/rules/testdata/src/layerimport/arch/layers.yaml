@@ -1,0 +1,5 @@
+root: internal
+dir: boxes
+layers: [entry, core, testkit]
+servers: [front, back]
+test_layer: testkit

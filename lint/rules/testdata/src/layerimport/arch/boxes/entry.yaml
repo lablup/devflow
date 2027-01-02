@@ -1,0 +1,13 @@
+title: {en: Entry, ko: 진입}
+layer: entry
+boxes:
+  - {id: app, packages: [app], servers: [front], imports: ["*"]}
+  - id: web
+    label: {en: Web}
+    packages: ["web/**"]
+    servers: [front]
+    imports: [logic]
+    test_imports: [store]
+    calls: [port]
+violations:
+  - {from: web/old, to: store/user, reason: moves with the old page}

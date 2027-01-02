@@ -50,7 +50,7 @@ func left(pkg string, uses ...any) map[string]any {
 	return map[string]any{"package": pkg, "uses": uses}
 }
 
-var all = []string{"globalstate", "deferrelease", "resultcount", "blankimport", "concretetype", "packagevar", "goroutine", "anyuse", "siblingimport"}
+var all = []string{"globalstate", "deferrelease", "resultcount", "blankimport", "concretetype", "packagevar", "goroutine", "anyuse", "siblingimport", "layerimport"}
 
 func names(analyzers []*analysis.Analyzer) []string {
 	out := []string{}
@@ -66,8 +66,8 @@ func TestDisable(t *testing.T) {
 		want    []string
 	}{
 		"none": {[]any{}, all},
-		"two":  {[]any{"globalstate", "resultcount", "goroutine"}, []string{"deferrelease", "blankimport", "concretetype", "packagevar", "anyuse", "siblingimport"}},
-		"all":  {[]any{"globalstate", "deferrelease", "resultcount", "blankimport", "concretetype", "packagevar", "goroutine", "anyuse", "siblingimport"}, []string{}},
+		"two":  {[]any{"globalstate", "resultcount", "goroutine"}, []string{"deferrelease", "blankimport", "concretetype", "packagevar", "anyuse", "siblingimport", "layerimport"}},
+		"all":  {[]any{"globalstate", "deferrelease", "resultcount", "blankimport", "concretetype", "packagevar", "goroutine", "anyuse", "siblingimport", "layerimport"}, []string{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			plugin, err := devflow.New(map[string]any{"disable": tt.disable})
@@ -172,6 +172,24 @@ func TestSiblingImportSettings(t *testing.T) {
 	analysistest.Run(t, dir, analyzers[i], "./...")
 }
 
+// The config setting reaches the analyzer.
+func TestLayerImportSettings(t *testing.T) {
+	plugin, err := devflow.New(map[string]any{"layerimport": map[string]any{"config": "arch/layers.yaml"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	analyzers, err := plugin.BuildAnalyzers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(analyzers, func(a *analysis.Analyzer) bool { return a.Name == "layerimport" })
+	dir, err := filepath.Abs("../rules/testdata/src/layerimport")
+	if err != nil {
+		t.Fatal(err)
+	}
+	analysistest.Run(t, dir, analyzers[i], "./...")
+}
+
 func TestNew(t *testing.T) {
 	for name, settings := range map[string]any{
 		"no settings": nil,
@@ -188,6 +206,7 @@ func TestNew(t *testing.T) {
 			"goroutine":  map[string]any{"allow": dirs("internal/run/...", "./...")},
 			"anyuse":     map[string]any{"check": dirs("internal/...", "cmd/..."), "allow": dirs("internal/api")},
 		},
+		"layerimport":   map[string]any{"layerimport": map[string]any{"config": "arch/layers.yaml"}},
 		"siblingimport": groups(map[string]any{"dir": "internal/domain"}, map[string]any{"dir": ".", "shared": dirs("errcode")}),
 		"concretetype": concreteType(map[string]any{
 			"types":    []any{"internal/store/...", "internal/clients"},
@@ -263,6 +282,10 @@ func TestNewErrors(t *testing.T) {
 		"empty suffix":              {siblingImport(map[string]any{"test_suffixes": dirs("")}), "test_suffixes[0]: empty value"},
 		"suffix path":               {siblingImport(map[string]any{"test_suffixes": dirs("a/test")}), `"a/test" is not a name`},
 		"duplicate suffix":          {siblingImport(map[string]any{"test_suffixes": dirs("test", "test")}), `test_suffixes[1]: "test" is listed twice`},
+		"unknown layerimport key":   {map[string]any{"layerimport": map[string]any{"dir": "a"}}, `unknown field "dir"`},
+		"absolute layer config":     {map[string]any{"layerimport": map[string]any{"config": "/a.yaml"}}, "layerimport.config"},
+		"layer config outside":      {map[string]any{"layerimport": map[string]any{"config": "../a.yaml"}}, "layerimport.config"},
+		"unclean layer config":      {map[string]any{"layerimport": map[string]any{"config": "a/../b.yaml"}}, "layerimport.config"},
 		"unknown concretetype key":  {concreteType(map[string]any{"allow": []any{}}), `unknown field "allow"`},
 		"empty type directory":      {concreteType(map[string]any{"types": []any{""}}), "types[0]"},
 		"assembly outside module":   {concreteType(map[string]any{"assembly": []any{"../app"}}), "assembly[0]"},

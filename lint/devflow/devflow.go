@@ -13,6 +13,7 @@ import (
 	"github.com/golangci/plugin-module-register/register"
 	"golang.org/x/tools/go/analysis"
 
+	"github.com/lablup/devflow/lint/layers"
 	"github.com/lablup/devflow/lint/rules"
 )
 
@@ -29,8 +30,14 @@ type settings struct {
 	AnyUse       anyUseSettings             `json:"anyuse"`
 	// SiblingImport are the settings of siblingimport.
 	SiblingImport rules.SiblingImportSettings `json:"siblingimport"`
+	LayerImport   layerImportSettings         `json:"layerimport"`
 	// Disable lists the names of the analyzers that do not run.
 	Disable []string `json:"disable"`
+}
+
+type layerImportSettings struct {
+	// Config is the configuration file of the layer files, relative to the module root.
+	Config string `json:"config"`
 }
 
 type blankImportSettings struct {
@@ -78,6 +85,7 @@ func analyzers(s settings) []*analysis.Analyzer {
 		rules.Goroutine(s.Goroutine.Allow),
 		rules.AnyUse(s.AnyUse.Check, s.AnyUse.Allow),
 		rules.SiblingImport(s.SiblingImport),
+		rules.LayerImport(s.LayerImport.Config),
 	}
 }
 
@@ -93,6 +101,11 @@ func validate(s settings) error {
 	}
 	if err := validateSiblingImport(s.SiblingImport); err != nil {
 		return fmt.Errorf("siblingimport.%w", err)
+	}
+	if c := s.LayerImport.Config; c != "" {
+		if err := layers.CheckConfigPath(c); err != nil {
+			return fmt.Errorf("layerimport.config: %w", err)
+		}
 	}
 	for _, d := range []struct {
 		key  string
