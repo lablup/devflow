@@ -28,7 +28,12 @@ func isTestFile(pass *analysis.Pass, file *ast.File) bool {
 // packageDir returns the directory of the package relative to the module root. An external test
 // package has the directory of the package it tests.
 func packageDir(pass *analysis.Pass) string {
-	dir, _ := moduleDir(pass, strings.TrimSuffix(pass.Pkg.Path(), "_test"))
+	path := pass.Pkg.Path()
+	// A directory may end in "_test" too; the package name tells an external test package.
+	if strings.HasSuffix(pass.Pkg.Name(), "_test") {
+		path = strings.TrimSuffix(path, "_test")
+	}
+	dir, _ := moduleDir(pass, path)
 	return dir
 }
 

@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"go/types"
 	"testing"
 
 	"golang.org/x/tools/go/analysis"
@@ -25,6 +26,27 @@ func TestModuleDir(t *testing.T) {
 			dir, ok := moduleDir(&analysis.Pass{Module: tt.module}, tt.path)
 			if dir != tt.dir || ok != tt.ok {
 				t.Errorf("moduleDir(%q) = %q, %t, want %q, %t", tt.path, dir, ok, tt.dir, tt.ok)
+			}
+		})
+	}
+}
+
+func TestPackageDir(t *testing.T) {
+	tests := map[string]struct {
+		path, name, dir string
+	}{
+		"package":               {"example.com/app/foo", "foo", "foo"},
+		"external test package": {"example.com/app/foo_test", "foo_test", "foo"},
+		"directory ends _test":  {"example.com/app/foo_test", "foo", "foo_test"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			pass := &analysis.Pass{
+				Module: &analysis.Module{Path: "example.com/app"},
+				Pkg:    types.NewPackage(tt.path, tt.name),
+			}
+			if dir := packageDir(pass); dir != tt.dir {
+				t.Errorf("packageDir(%q, %q) = %q, want %q", tt.path, tt.name, dir, tt.dir)
 			}
 		})
 	}
