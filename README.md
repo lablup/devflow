@@ -12,7 +12,7 @@ The reusable workflow that Node repositories call is described in [`docs/node-wo
 
 The ESLint plugin with the folder direction rule is described in [`eslint/README.md`](eslint/README.md).
 
-`devflow lint-config` compares the `.golangci.yml` of a repository with the shared lint rules: [`docs/lint-rules.md`](docs/lint-rules.md).
+`devflow lint-config` compares the `.golangci.yml` and the golangci-lint version of a repository with the shared lint rules: [`docs/lint-rules.md`](docs/lint-rules.md).
 
 ## Install
 
@@ -171,10 +171,10 @@ devflow build --plan <file> --out <file>
 devflow gate --plan <file> --results <dir>
 devflow record --plan <file> --results <dir> --records <dir>
 devflow verify [--base <git ref>] [<check>...]
-devflow lint-config [--config <file>]
+devflow lint-config [--config <file>] [--go-mod <file>]
 ```
 
-- `lint-config`: compares `--config` (default `.golangci.yml` at the repository root, otherwise relative to the working directory) with the shared lint rules, with `lint.exceptions` of the working tree `.devflow.yaml` if there is one. It exits 1 if a rule is not followed or an exception is not needed ([`docs/lint-rules.md`](docs/lint-rules.md)).
+- `lint-config`: compares `--config` (default `.golangci.yml` at the repository root, otherwise relative to the working directory) and the golangci-lint version of `--go-mod` (default the nearest `go.mod` from the working directory up to the repository root, otherwise relative to the working directory) with the shared lint rules, with `lint.exceptions` of the working tree `.devflow.yaml` if there is one. It exits 1 if a rule is not followed or an exception is not needed ([`docs/lint-rules.md`](docs/lint-rules.md)).
 - `--config-ref`: reads `.devflow.yaml` of that ref. A pull request gives its base commit. A missing ref is an error; only if the ref has no file is the working tree file read, with a notice on stderr.
 - `plan`: puts targets with a record of the same hash that passed less than 7 days ago in `recorded` and splits the rest into groups ("Groups" below). `--all` ignores the pass records (`entries`) but still uses `timings`.
 - `--scope`: the default `all` is every target. `changed` needs `--base` and keeps the targets of "Changed scope". `--base` is for `changed` only.

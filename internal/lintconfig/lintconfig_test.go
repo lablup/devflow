@@ -39,9 +39,16 @@ func edit(t *testing.T, old, replacement string) []byte {
 	return []byte(strings.Replace(example, old, replacement, 1))
 }
 
+// goMod follows the version rule.
+var goMod = requires("require github.com/golangci/golangci-lint/v2 v2.16.0 // indirect")
+
+func requires(lines string) GoMod {
+	return GoMod{Path: "tools/go.mod", Data: []byte("module example.com/app\n\n" + lines + "\n")}
+}
+
 func failed(t *testing.T, data []byte) []string {
 	t.Helper()
-	report, err := Compare(data, nil)
+	report, err := Compare(data, goMod, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +68,7 @@ func TestDocumentExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	report, err := Compare(edit(t, "    - rowserrcheck\n", ""), cfg.Lint.Exceptions)
+	report, err := Compare(edit(t, "    - rowserrcheck\n", ""), goMod, cfg.Lint.Exceptions)
 	if err != nil || report.Failures != nil || len(report.Exceptions) != 1 {
 		t.Fatalf("report %+v, error %v", report, err)
 	}
@@ -204,7 +211,7 @@ func TestExclusions(t *testing.T) {
 
 func TestExceptions(t *testing.T) {
 	data := edit(t, "    - rowserrcheck\n", "")
-	report, err := Compare(data, map[string]string{"rowserrcheck": "no SQL\nrows\n", "gofmt": "gofumpt"})
+	report, err := Compare(data, goMod, map[string]string{"rowserrcheck": "no SQL\nrows\n", "gofmt": "gofumpt"})
 	want := Report{
 		Failures:   []string{"gofmt: the configuration follows this rule; remove it from lint.exceptions"},
 		Exceptions: []string{"rowserrcheck: no SQL rows"},
@@ -212,7 +219,45 @@ func TestExceptions(t *testing.T) {
 	if err != nil || !slices.Equal(report.Failures, want.Failures) || !slices.Equal(report.Exceptions, want.Exceptions) {
 		t.Fatalf("report %+v, error %v", report, err)
 	}
-	if _, err := Compare(data, map[string]string{"rowserr": "x"}); err == nil || err.Error() != `lint.exceptions: unknown rule "rowserr"` {
+	if _, err := Compare(data, goMod, map[string]string{"rowserr": "x"}); err == nil || err.Error() != `lint.exceptions: unknown rule "rowserr"` {
+		t.Fatal(err)
+	}
+}
+
+func TestVersion(t *testing.T) {
+	const (
+		other   = "golangci-version: tools/go.mod requires golangci-lint v2.15.0; require v2.16.0"
+		missing = "golangci-version: tools/go.mod does not require github.com/golangci/golangci-lint/v2; require it at v2.16.0"
+		applied = "golangci-version: pinned"
+		unused  = "golangci-version: the configuration follows this rule; remove it from lint.exceptions"
+	)
+	exceptions := map[string]string{"golangci-version": "pinned"}
+	old := requires("require github.com/golangci/golangci-lint/v2 v2.15.0")
+	// Only the require directive of version 2 counts.
+	none := requires("require github.com/golangci/golangci-lint v1.64.0")
+	replaced := requires("require github.com/golangci/golangci-lint/v2 v2.15.0\n" +
+		"replace github.com/golangci/golangci-lint/v2 => github.com/golangci/golangci-lint/v2 v2.16.0")
+	for name, c := range map[string]struct {
+		goMod               GoMod
+		exceptions          map[string]string
+		failures, exception []string
+	}{
+		"same":                      {goMod: goMod},
+		"same, direct in a block":   {goMod: requires("require (\n\tgithub.com/golangci/golangci-lint/v2 v2.16.0\n)")},
+		"different":                 {goMod: old, failures: []string{other}},
+		"replaced":                  {goMod: replaced, failures: []string{other}},
+		"missing":                   {goMod: none, failures: []string{missing}},
+		"different with exception":  {goMod: old, exceptions: exceptions, exception: []string{applied}},
+		"missing with exception":    {goMod: none, exceptions: exceptions, exception: []string{applied}},
+		"exception without a cause": {goMod: goMod, exceptions: exceptions, failures: []string{unused}},
+	} {
+		report, err := Compare([]byte(block(t, 0)), c.goMod, c.exceptions)
+		if err != nil || !slices.Equal(report.Failures, c.failures) || !slices.Equal(report.Exceptions, c.exception) {
+			t.Errorf("%s: report %+v, error %v", name, report, err)
+		}
+	}
+	_, err := Compare([]byte(block(t, 0)), requires("require broken"), nil)
+	if err == nil || !strings.HasPrefix(err.Error(), "tools/go.mod:3:") {
 		t.Fatal(err)
 	}
 }
@@ -226,7 +271,7 @@ func TestInputErrors(t *testing.T) {
 		"version: \"2\"\nlinters: {exclusions: {rules: [{linters: [a], text: '('}]}}":  "linters.exclusions.rules[0].text",
 		"version: \"2\"\nlinters: {settings: {forbidigo: {forbid: [{pattern: '('}]}}}": "forbid[0].pattern",
 	} {
-		if _, err := Compare([]byte(in), nil); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := Compare([]byte(in), goMod, nil); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got %v, want %s", in, err, want)
 		}
 	}
