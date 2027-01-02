@@ -1,6 +1,6 @@
 # Lint
 
-`lint/devflow` is the golangci-lint module plugin `devflow`, and its analyzers are in `lint/rules`. golangci-lint is not a dependency: the lint command of a repository registers the plugin.
+`lint/devflow` is the golangci-lint module plugin `devflow`, and its analyzers are in `lint/rules`: `globalstate`, `deferrelease`, `resultcount`, `blankimport`, `concretetype`. Every analyzer runs unless `disable` lists it. golangci-lint is not a dependency: the lint command of a repository registers the plugin.
 
 ```go
 package main
@@ -41,13 +41,27 @@ linters:
               message: wait on a channel
             - func: (*example.com/app/db.Pool).Reset
               message: open a pool of its own
+          blankimport:
+            allow:
+              - example.com/driver
           concretetype:
             types: [internal/store/..., internal/clients/...]
             assembly: [internal/server/app]
             remaining:
               - package: internal/api/user
                 uses: ["Handler: internal/store/user.Store"]
+          disable:
+            - resultcount
 ```
+
+| Setting | Content |
+|---|---|
+| `disable` | names of the analyzers that do not run. Unknown and repeated names are errors |
+| `forbid` | functions that tests must not call ("`forbid`" below) |
+| `blankimport.allow` | import paths that may be imported with `_` ("`blankimport`" below) |
+| `concretetype` | implementation packages and the violations left ("`concretetype`" below) |
+
+Every analyzer skips generated files. `deferrelease`, `resultcount` and `blankimport` check test files and main packages too.
 
 ## `globalstate`
 
@@ -101,7 +115,14 @@ Directories are relative to the module root and match exactly; with `/...` at th
 
 The declaration is the enclosing top level one: the type, function or variable name (the first of several), or `<receiver type>.<method>`. Copy it with the type from the report into `remaining`; one entry covers every such position in the declaration.
 
-An entry without a violation is reported with the line to delete, at the package clause of the first product file. Entries for an `assembly` package, or for types the package defines itself, are reported this way. Entries of a package that is not checked (removed, renamed, excluded from the run, or with test files only) are never reported.
+The entries of a package without a violation are reported together, with the lines to delete, at the package clause of its first product file. Entries for an `assembly` package, or for types the package defines itself, are reported this way. Entries of a package that is not checked (removed, renamed, excluded from the run, or with test files only) are never reported. Neither are those of a package with a product Go file that build constraints leave out of the run, as its uses are not seen; new violations in the other files are still reported.
+
+golangci-lint keeps one report per line by default (`issues.uniq-by-line`), so of several violations on a line, such as `func New(a *store.A, b *store.B)`, only one shows. Set it to false to see all of them:
+
+```yaml
+issues:
+  uniq-by-line: false
+```
 
 Missed:
 
@@ -110,10 +131,46 @@ Missed:
 - a type behind another name: `type P = *store.Store`, `type List []*store.Store`, `type Local store.Store`, or a struct of an unlisted package that embeds an implementation
 - inferred types that are not written
 
+## `deferrelease`
+
+Reports the following.
+
+- a call of `Unlock`, `RUnlock`, `Close`, `Rollback`, `Release` or of a cancel function outside `defer`
+- `Lock` or `RLock` whose next statement is not the deferred `Unlock` or `RUnlock` of the same receiver
+- a cancel function of `context.WithCancel`, `WithTimeout`, `WithDeadline`, `WithCancelCause` whose next statement is not `defer cancel()`
+
+Not reported:
+
+- a release call on a field of the receiver in a method named `Close` or `Stop`
+- a cancel function that the function returns, assigns to a field or puts in a composite literal, without its `defer`
+- calls in a function literal that is deferred or passed to a method named `Cleanup`
+
+Only the syntax is used, so these are missed:
+
+- releases under other names (`Stop`, `Done`, `Free`), and `TryLock`, `TryRLock`
+- method values called later (`unlock := mu.Unlock; unlock()`), and arguments of a deferred call (`defer log(c.Close())`)
+- cancel functions of other constructors (`WithTimeoutCause`, `signal.NotifyContext`), of `context` imported under another name, and of `var ctx, cancel = ...`
+- a labeled `Lock`
+- function literals outside function declarations (package variables)
+
+Names alone decide, so these are reported although nothing may leak:
+
+- any method with a release name, whatever it does
+- a release in a function literal that is returned or called later
+- a call of any function with the name of a cancel function of the same file
+
+## `resultcount`
+
+Reports a function, function literal, function type or interface method with three or more results, unless they are `(T, bool, error)`. Signatures that another package dictates, such as an implementation of `net.PacketConn`, are reported too. `bool` and `error` are compared by name, so an alias of them is reported.
+
+## `blankimport`
+
+Reports `import _ "pkg"` unless `blankimport.allow` lists the import path exactly; subpackages of a listed path are not allowed by it. Without `allow` every blank import is reported. Empty and repeated values are errors.
+
 ## Adding a rule
 
-1. Add a constructor that returns an `*analysis.Analyzer` in `lint/rules/<name>.go`. Skip generated files and say in the message what to do instead.
-2. Add it to `BuildAnalyzers` in `lint/devflow`. If it needs settings, add a key to `settings` and check it in `New`.
+1. Add a constructor that returns an `*analysis.Analyzer` in `lint/rules/<name>.go`. Take the files from `sourceFiles`, which leaves out generated files, and say in the message what to do instead.
+2. Add it to `analyzers` in `lint/devflow`; `disable` takes its `Name`. If it needs settings, add a key to `settings` and check it in `New`.
 3. Add examples with `// want` comments in `lint/rules/testdata/src/<name>/` and an `analysistest` test. Include cases that must not be reported.
 4. Describe the rule, its exceptions and settings in this document.
 

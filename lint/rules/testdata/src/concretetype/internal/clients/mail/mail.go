@@ -1,4 +1,4 @@
-package mail // want `"Gone: internal/store.Store" in remaining of package internal/clients/mail is no longer a violation`
+package mail // want `remaining of package internal/clients/mail lists uses that are no longer violations: delete these lines\n- "Gone: internal/store.Store"$`
 
 import "example.com/app/internal/store"
 

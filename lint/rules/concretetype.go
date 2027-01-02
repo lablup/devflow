@@ -1,9 +1,12 @@
 package rules
 
 import (
+	"fmt"
 	"go/ast"
+	"go/token"
 	"go/types"
 	"slices"
+	"strings"
 
 	"golang.org/x/tools/go/analysis"
 )
@@ -52,10 +55,9 @@ func ConcreteType(settings ConcreteTypeSettings) *analysis.Analyzer {
 					c.file(file)
 				}
 			}
-			for _, use := range c.remaining {
-				if !c.found[use] {
-					pass.Reportf(files[0].Package, "%q in remaining of package %s is no longer a violation: delete the line - %q", use, dir, use)
-				}
+			// The uses of a file that build constraints leave out are not seen.
+			if !ignoresProductFiles(pass) {
+				c.reportGone(dir, files[0].Package)
 			}
 			return nil, nil
 		},
@@ -71,6 +73,28 @@ type concreteType struct {
 	seen map[*ast.Ident]bool
 	// found holds the uses of the package.
 	found map[string]bool
+}
+
+// reportGone reports the listed uses that were not found, all at once: golangci-lint keeps one
+// report per line by default.
+func (c *concreteType) reportGone(dir string, pos token.Pos) {
+	var lines strings.Builder
+	for _, use := range c.remaining {
+		if !c.found[use] {
+			fmt.Fprintf(&lines, "\n- %q", use)
+		}
+	}
+	if lines.Len() > 0 {
+		c.pass.Reportf(pos, "remaining of package %s lists uses that are no longer violations: delete these lines%s", dir, lines.String())
+	}
+}
+
+// ignoresProductFiles reports whether build constraints leave a Go file that is not a test out
+// of the package.
+func ignoresProductFiles(pass *analysis.Pass) bool {
+	return slices.ContainsFunc(pass.IgnoredFiles, func(name string) bool {
+		return strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go")
+	})
 }
 
 // file checks every top level declaration of file under its name.

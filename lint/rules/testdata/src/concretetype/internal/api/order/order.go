@@ -1,4 +1,4 @@
-package order // want `"Handler: internal/store.Promoted" in remaining of package internal/api/order is no longer a violation: delete the line - "Handler: internal/store.Promoted"`
+package order // want `remaining of package internal/api/order lists uses that are no longer violations: delete these lines\n- "Handler: internal/store.Promoted"\n- "Gone: internal/store.Store"$`
 
 import "example.com/app/internal/store"
 

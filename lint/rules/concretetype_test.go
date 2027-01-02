@@ -14,7 +14,8 @@ func concreteTypeSettings() rules.ConcreteTypeSettings {
 		Types:    []string{"internal/store", "internal/clients/..."},
 		Assembly: []string{"internal/server/app"},
 		Remaining: []rules.Remaining{
-			{Package: "internal/api/order", Uses: []string{"Handler: internal/store.Store", "Handler: internal/store.Promoted"}},
+			{Package: "internal/api/order", Uses: []string{"Handler: internal/store.Store", "Handler: internal/store.Promoted", "Gone: internal/store.Store"}},
+			{Package: "internal/api/tagged", Uses: []string{"Excluded: internal/store.Store"}},
 			{Package: "internal/api/only", Uses: []string{"Handler: internal/store.Store"}},
 			{Package: "internal/clients/mail", Uses: []string{"Gone: internal/store.Store"}},
 			{Package: "internal/server/app", Uses: []string{"App: internal/store.Store"}},

@@ -1,4 +1,4 @@
-package app // want `"App: internal/store.Store" in remaining of package internal/server/app is no longer a violation`
+package app // want `remaining of package internal/server/app lists uses that are no longer violations: delete these lines\n- "App: internal/store.Store"$`
 
 import (
 	"example.com/app/internal/api/user"
