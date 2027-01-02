@@ -24,11 +24,27 @@ type settings struct {
 	BlankImport blankImportSettings `json:"blankimport"`
 	// ConcreteType are the settings of concretetype.
 	ConcreteType rules.ConcreteTypeSettings `json:"concretetype"`
+	PackageVar   packageVarSettings         `json:"packagevar"`
+	Goroutine    goroutineSettings          `json:"goroutine"`
+	AnyUse       anyUseSettings             `json:"anyuse"`
 	// Disable lists the names of the analyzers that do not run.
 	Disable []string `json:"disable"`
 }
 
 type blankImportSettings struct {
+	Allow []string `json:"allow"`
+}
+
+type packageVarSettings struct {
+	Embed []string `json:"embed"`
+}
+
+type goroutineSettings struct {
+	Allow []string `json:"allow"`
+}
+
+type anyUseSettings struct {
+	Check []string `json:"check"`
 	Allow []string `json:"allow"`
 }
 
@@ -56,6 +72,9 @@ func analyzers(s settings) []*analysis.Analyzer {
 		rules.ResultCount(),
 		rules.BlankImport(s.BlankImport.Allow),
 		rules.ConcreteType(s.ConcreteType),
+		rules.PackageVar(s.PackageVar.Embed),
+		rules.Goroutine(s.Goroutine.Allow),
+		rules.AnyUse(s.AnyUse.Check, s.AnyUse.Allow),
 	}
 }
 
@@ -68,6 +87,19 @@ func validate(s settings) error {
 	}
 	if err := validateConcreteType(s.ConcreteType); err != nil {
 		return fmt.Errorf("concretetype: %w", err)
+	}
+	for _, d := range []struct {
+		key  string
+		dirs []string
+	}{
+		{"packagevar.embed", s.PackageVar.Embed},
+		{"goroutine.allow", s.Goroutine.Allow},
+		{"anyuse.check", s.AnyUse.Check},
+		{"anyuse.allow", s.AnyUse.Allow},
+	} {
+		if err := validateDirs(d.key, d.dirs); err != nil {
+			return err
+		}
 	}
 	if err := validateList("disable", s.Disable); err != nil {
 		return err

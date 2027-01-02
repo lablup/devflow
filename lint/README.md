@@ -1,6 +1,6 @@
 # Lint
 
-`lint/devflow` is the golangci-lint module plugin `devflow`, and its analyzers are in `lint/rules`: `globalstate`, `deferrelease`, `resultcount`, `blankimport`, `concretetype`. Every analyzer runs unless `disable` lists it. golangci-lint is not a dependency: the lint command of a repository registers the plugin.
+`lint/devflow` is the golangci-lint module plugin `devflow`, and its analyzers are in `lint/rules`: `globalstate`, `deferrelease`, `resultcount`, `blankimport`, `concretetype`, `packagevar`, `goroutine`, `anyuse`. Every analyzer runs unless `disable` lists it. golangci-lint is not a dependency: the lint command of a repository registers the plugin.
 
 ```go
 package main
@@ -36,6 +36,11 @@ linters:
       devflow:
         type: module
         settings:
+          goroutine:
+            allow: [internal/run]
+          anyuse:
+            check: [internal/..., cmd/...]
+            allow: [internal/api]
           forbid:
             - func: time.Sleep
               message: wait on a channel
@@ -60,8 +65,20 @@ linters:
 | `forbid` | functions that tests must not call ("`forbid`" below) |
 | `blankimport.allow` | import paths that may be imported with `_` ("`blankimport`" below) |
 | `concretetype` | implementation packages and the violations left ("`concretetype`" below) |
+| `packagevar.embed` | directories whose `//go:embed` variables are allowed ("`packagevar`" below) |
+| `goroutine.allow` | directories that may start goroutines ("`goroutine`" below) |
+| `anyuse.check`, `anyuse.allow` | checked directories and those that may use `any` ("`anyuse`" below) |
 
-Every analyzer skips generated files. `deferrelease`, `resultcount` and `blankimport` check test files and main packages too.
+Every analyzer skips generated files. `deferrelease`, `resultcount`, `blankimport` and `packagevar` check test files too; `concretetype`, `goroutine` and `anyuse` do not. All of them check main packages.
+
+## Directory settings
+
+`packagevar.embed`, `goroutine.allow`, `anyuse.check`, `anyuse.allow`, `concretetype.types` and `concretetype.assembly` are lists of directories:
+
+- relative to the module root, with `/` as the separator; `.` is the root
+- a directory matches only itself; with `/...` at the end it matches itself and everything below it (`./...` is every directory)
+- an external test package (`_test`) has the directory of the package it tests
+- absolute paths, `..`, `*`, unclean paths and repeated entries are errors
 
 ## `globalstate`
 
@@ -111,7 +128,7 @@ Not checked: receivers, the package that defines the type, the `assembly` packag
 | `assembly` | packages that construct and connect the implementations |
 | `remaining` | violations that are not fixed yet: `package` is one directory, `uses` are `<declaration>: <directory>.<type>` |
 
-Directories are relative to the module root and match exactly; with `/...` at the end, `types` and `assembly` include everything below. Invalid directories or forms, missing values, and a repeated `package` or use are errors. `remaining` is a list because golangci-lint lowercases map keys of settings and splits them at `.`.
+Directories are written as in "Directory settings" above; `package` and the directory of a use are one directory, without `/...`. Invalid directories or forms, missing values, and a repeated `package` or use are errors. `remaining` is a list because golangci-lint lowercases map keys of settings and splits them at `.`.
 
 The declaration is the enclosing top level one: the type, function or variable name (the first of several), or `<receiver type>.<method>`. Copy it with the type from the report into `remaining`; one entry covers every such position in the declaration.
 
@@ -130,6 +147,32 @@ Missed:
 - type parameter constraints
 - a type behind another name: `type P = *store.Store`, `type List []*store.Store`, `type Local store.Store`, or a struct of an unlisted package that embeds an implementation
 - inferred types that are not written
+
+## `packagevar`
+
+Reports every package variable, in test files too, except:
+
+- a variable named `Err...` whose value is a call written `errors.New(...)` or `fmt.Errorf(...)`; every name of the line must qualify
+- a `//go:embed` variable in a directory of `embed`. Without `embed`, embed variables are reported too
+
+The error constructors are matched by the written form, not by type, so an import of `errors` or `fmt` under another name is reported, and another package imported as `errors` or `fmt` is not. Assignments to an allowed variable are not reported (`globalstate` reports them in tests).
+
+## `goroutine`
+
+Reports, in files other than test files and in packages outside `allow`:
+
+- `go` statements
+- calls written `x.Go(f)` or `x.TryGo(f)` with one argument of a function type, such as those of `sync.WaitGroup` and `errgroup.Group`
+
+The second form does not tell what the callee does: one that starts no goroutine is reported too. Missed: `Go` methods with more arguments, `time.AfterFunc`, `context.AfterFunc`, and any other function that starts a goroutine itself.
+
+## `anyuse`
+
+Reports `any` and `interface{}` (an interface with no method and no type set) in files other than test files. `check` lists the checked directories, every package if empty. `allow` lists the packages that may use `any`, such as those at the boundary of an API that takes or returns it.
+
+Not reported: a generic constraint that is `any` or `interface{}` itself, the parameter of a method `Scan(any) error`, and a name `any` that the code declares.
+
+Only what is written is checked, so these are missed: an alias of `any` declared in an unchecked or allowed package, and values whose type is `any` without the word, such as an element of a `map[string]any` of another package or an argument of a `...any` parameter.
 
 ## `deferrelease`
 

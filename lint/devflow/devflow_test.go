@@ -26,6 +26,14 @@ func entry(fn string) map[string]any {
 	return map[string]any{"func": fn, "message": "use another"}
 }
 
+func dirs(names ...string) []any {
+	list := make([]any, len(names))
+	for i, n := range names {
+		list[i] = n
+	}
+	return list
+}
+
 func concreteType(settings map[string]any) map[string]any {
 	return map[string]any{"concretetype": settings}
 }
@@ -42,7 +50,7 @@ func left(pkg string, uses ...any) map[string]any {
 	return map[string]any{"package": pkg, "uses": uses}
 }
 
-var all = []string{"globalstate", "deferrelease", "resultcount", "blankimport", "concretetype"}
+var all = []string{"globalstate", "deferrelease", "resultcount", "blankimport", "concretetype", "packagevar", "goroutine", "anyuse"}
 
 func names(analyzers []*analysis.Analyzer) []string {
 	out := []string{}
@@ -58,8 +66,8 @@ func TestDisable(t *testing.T) {
 		want    []string
 	}{
 		"none": {[]any{}, all},
-		"two":  {[]any{"globalstate", "resultcount"}, []string{"deferrelease", "blankimport", "concretetype"}},
-		"all":  {[]any{"globalstate", "deferrelease", "resultcount", "blankimport", "concretetype"}, []string{}},
+		"two":  {[]any{"globalstate", "resultcount", "goroutine"}, []string{"deferrelease", "blankimport", "concretetype", "packagevar", "anyuse"}},
+		"all":  {[]any{"globalstate", "deferrelease", "resultcount", "blankimport", "concretetype", "packagevar", "goroutine", "anyuse"}, []string{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			plugin, err := devflow.New(map[string]any{"disable": tt.disable})
@@ -95,6 +103,39 @@ func TestBlankImportAllow(t *testing.T) {
 	analysistest.Run(t, testdata, analyzers[i], "blankimport")
 }
 
+// The directory settings reach the analyzers.
+func TestDirectorySettings(t *testing.T) {
+	plugin, err := devflow.New(map[string]any{
+		"packagevar": map[string]any{"embed": dirs("packagevar/embedded")},
+		"goroutine":  map[string]any{"allow": dirs("goroutine/allowed")},
+		"anyuse": map[string]any{
+			"check": dirs("anyuse/checked/..."),
+			"allow": dirs("anyuse/checked/boundary"),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	analyzers, err := plugin.BuildAnalyzers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	testdata, err := filepath.Abs("../rules/testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, packages := range map[string][]string{
+		"packagevar": {"packagevar/embedded", "packagevar/noembed"},
+		"goroutine":  {"goroutine/allowed", "goroutine/start"},
+		"anyuse":     {"anyuse/checked", "anyuse/checked/boundary", "anyuse/unchecked"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			i := slices.IndexFunc(analyzers, func(a *analysis.Analyzer) bool { return a.Name == name })
+			analysistest.Run(t, testdata, analyzers[i], packages...)
+		})
+	}
+}
+
 func TestNew(t *testing.T) {
 	for name, settings := range map[string]any{
 		"no settings": nil,
@@ -106,6 +147,11 @@ func TestNew(t *testing.T) {
 			entry("(*example.com/pkg.Type).Method"),
 			entry("(example.com/pkg.Type).Method"),
 		),
+		"directories": map[string]any{
+			"packagevar": map[string]any{"embed": dirs("migrations", ".")},
+			"goroutine":  map[string]any{"allow": dirs("internal/run/...", "./...")},
+			"anyuse":     map[string]any{"check": dirs("internal/...", "cmd/..."), "allow": dirs("internal/api")},
+		},
 		"concretetype": concreteType(map[string]any{
 			"types":    []any{"internal/store/...", "internal/clients"},
 			"assembly": []any{"internal/server/app"},
@@ -151,6 +197,12 @@ func TestNewErrors(t *testing.T) {
 		"type parameters":      {forbid(entry("(*example.com/pkg.Type[T]).Method")), "is not pkg.Func"},
 		"duplicate":            {forbid(entry("time.Sleep"), entry("time.Sleep")), "listed twice"},
 		"second entry invalid": {forbid(entry("time.Sleep"), entry("x")), "forbid[1]"},
+		"unknown rule key":     {map[string]any{"goroutine": map[string]any{"check": dirs("a")}}, `unknown field "check"`},
+		"absolute directory":   {map[string]any{"packagevar": map[string]any{"embed": dirs("/a")}}, "packagevar.embed[0]"},
+		"parent directory":     {map[string]any{"goroutine": map[string]any{"allow": dirs("a", "../b")}}, "goroutine.allow[1]"},
+		"pattern":              {map[string]any{"anyuse": map[string]any{"check": dirs("internal/*")}}, "anyuse.check[0]"},
+		"duplicate directory":  {map[string]any{"anyuse": map[string]any{"allow": dirs("a", "a")}}, "listed twice"},
+		"unclean directory":    {map[string]any{"anyuse": map[string]any{"allow": dirs("a/")}}, "anyuse.allow[0]"},
 		"unknown blankimport key": {
 			map[string]any{"blankimport": map[string]any{"deny": []any{}}}, `unknown field "deny"`,
 		},
